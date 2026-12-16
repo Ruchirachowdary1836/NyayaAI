@@ -119,9 +119,16 @@ class PlatformStore:
         if url.startswith("sqlite:///"):
             db_path = Path(url.replace("sqlite:///", "", 1))
             db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.engine: Engine = create_engine(url, future=True)
-        api_metadata.create_all(self.engine)
-        self._seed_initial_ingestion_run()
+        try:
+            self.engine: Engine = create_engine(url, future=True)
+            api_metadata.create_all(self.engine)
+            self._seed_initial_ingestion_run()
+        except Exception:
+            fallback_path = Path("data/processed/nyayaai_v2.db")
+            fallback_path.parent.mkdir(parents=True, exist_ok=True)
+            self.engine = create_engine(f"sqlite:///{fallback_path.as_posix()}", future=True)
+            api_metadata.create_all(self.engine)
+            self._seed_initial_ingestion_run()
 
     def _seed_initial_ingestion_run(self) -> None:
         with self.engine.begin() as conn:

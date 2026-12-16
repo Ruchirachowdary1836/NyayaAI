@@ -12,8 +12,8 @@ COPY apps/api ./apps/api
 COPY apps/__init__.py ./apps/__init__.py
 COPY pipelines ./pipelines
 
-RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir .
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir . && mkdir -p data/processed
 
 EXPOSE 8000
-HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD curl -fsS http://localhost:8000/health || exit 1
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD sh -c "curl -fsS http://localhost:${PORT:-8000}/health || exit 1"
+CMD ["sh", "-c", "exec uvicorn apps.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
