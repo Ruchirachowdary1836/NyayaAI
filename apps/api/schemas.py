@@ -32,13 +32,20 @@ class ChatRequest(BaseModel):
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
-    top_k: int = Field(default=5, ge=1, le=20)
-    mode: str = Field(default="hybrid_rerank")
+    top_k: int | None = Field(default=None, ge=1, le=50)
+    k: int | None = Field(default=None, ge=1, le=50)
+    page: int = Field(default=1, ge=1)
+    mode: str | None = Field(default=None)
+    retriever: str | None = Field(default=None)
     jurisdiction: str | None = None
+    court: str | None = None
     act: str | None = None
     doc_type: str | None = None
+    document_type: str | None = None
     year_from: int | None = None
     year_to: int | None = None
+    group_by_document: bool = False
+    sort: str = "relevance"
 
 
 class VerifyRequest(BaseModel):

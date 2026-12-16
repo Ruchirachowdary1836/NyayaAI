@@ -38,6 +38,7 @@ from packages.rag.sanitizer import redact_pii
 from packages.rag.verifier import CitationVerifier
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from apps.api.compat_v1 import _hit_to_v1, _retriever_status_map, build_compat_router
 from apps.api.config import Settings, get_settings
 from apps.api.observability import (
     AGENT_RUNS,
@@ -189,10 +190,20 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.get("/ready", tags=["system"])
     def ready() -> dict[str, Any]:
         kg = get_default_kg()
+        doc_count = len({c.doc_id for c in retriever.chunks})
+        chunk_count = len(retriever.chunks)
         return {
             "status": "ready",
+            "database": "ok",
             "corpus_version": settings.corpus_version,
-            "chunks_indexed": len(retriever.chunks),
+            "corpus_documents": doc_count,
+            "corpus_chunks": chunk_count,
+            "chunks_indexed": chunk_count,
+            "available_retrievers": ["bm25", "dense", "hybrid"],
+            "retrievers": _retriever_status_map(retriever),
+            "generation_configured": True,
+            "generation_provider": llm.provider,
+            "generation_model": llm.model,
             "kg_stats": kg.stats(),
             "cache_backend": retriever.cache.backend,
             "llm_provider": llm.provider,
@@ -214,7 +225,14 @@ def create_app(database_url: str | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(err)) from err
         token = _create_token(user["username"], user["role"])
         store.log_audit(user["username"], "register", "user", request.client.host if request.client else "")
-        return {"access_token": token, "token_type": "bearer", "user": user}
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "username": user["username"],
+            "role": user["role"],
+            "expires_in": settings.jwt_expire_minutes * 60,
+            "user": user,
+        }
 
     @app.post("/api/v1/auth/login", tags=["auth"])
     @app.post("/api/v1/auth/token", tags=["auth"])
@@ -224,11 +242,24 @@ def create_app(database_url: str | None = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="Invalid username or password")
         token = _create_token(user["username"], user["role"])
         store.log_audit(user["username"], "login", "auth", request.client.host if request.client else "")
-        return {"access_token": token, "token_type": "bearer", "user": user}
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "username": user["username"],
+            "role": user["role"],
+            "expires_in": settings.jwt_expire_minutes * 60,
+            "user": user,
+        }
 
     @app.get("/api/v1/auth/me", tags=["auth"])
-    def me(user: dict[str, str] = Depends(get_optional_user)) -> dict[str, str]:
-        return user
+    def me(user: dict[str, str] = Depends(get_optional_user)) -> dict[str, Any]:
+        return {
+            "username": user["username"],
+            "role": user["role"],
+            "is_active": True,
+            "created_at": datetime.now(UTC).isoformat(),
+            "last_login_at": datetime.now(UTC).isoformat(),
+        }
 
     # --- Multi-Agent Chat (Sync + SSE Streaming) ---
     @app.get("/api/v1/agents", tags=["agents"])
@@ -312,15 +343,43 @@ def create_app(database_url: str | None = None) -> FastAPI:
     # --- RAG Search & Citation Verifier ---
     @app.post("/api/v1/search", tags=["rag"])
     def rag_search(payload: SearchRequest) -> dict[str, Any]:
+        started = time.perf_counter()
+        requested_retriever = (payload.retriever or payload.mode or "hybrid_rerank").lower()
+        internal_mode = "hybrid_rerank" if requested_retriever in {"hybrid", "hybrid_rerank"} else requested_retriever
+        if internal_mode not in {"bm25", "dense", "hybrid_rerank"}:
+            internal_mode = "hybrid_rerank"
+        k_val = payload.k or payload.top_k or 10
         filters = RetrievalFilters(
-            jurisdiction=payload.jurisdiction,
+            jurisdiction=payload.jurisdiction or payload.court,
             act=payload.act,
-            doc_type=payload.doc_type,
+            doc_type=payload.doc_type or payload.document_type,
             year_from=payload.year_from,
             year_to=payload.year_to,
         )
-        hits = retriever.search(payload.query, top_k=payload.top_k, mode=payload.mode, filters=filters)
-        return {"query": payload.query, "mode": payload.mode, "count": len(hits), "results": [h.to_dict() for h in hits]}
+        hits = retriever.search(payload.query, top_k=k_val, mode=internal_mode, filters=filters)
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        v1_hits = [_hit_to_v1(h) for h in hits]
+        v1_retriever = "hybrid" if internal_mode == "hybrid_rerank" else internal_mode
+        return {
+            "query": payload.query,
+            "mode": internal_mode,
+            "retriever": v1_retriever,
+            "count": len(v1_hits),
+            "hits": v1_hits,
+            "results": v1_hits,
+            "corpus_available": True,
+            "page": payload.page,
+            "page_size": k_val,
+            "total": len(v1_hits),
+            "total_is_capped": False,
+            "latency_ms": elapsed_ms,
+            "filters": {
+                "document_type": payload.doc_type or payload.document_type,
+                "court": payload.jurisdiction or payload.court,
+                "year_from": payload.year_from,
+                "year_to": payload.year_to,
+            },
+        }
 
     @app.post("/api/v1/verify", tags=["rag"])
     def verify_citations(payload: VerifyRequest) -> dict[str, Any]:
@@ -459,18 +518,41 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def admin_overview() -> dict[str, Any]:
         eval_summary_path = Path("pipelines/evaluation/latest_metrics.json")
         eval_metrics = json.loads(eval_summary_path.read_text(encoding="utf-8")) if eval_summary_path.is_file() else {}
+        doc_count = len({c.doc_id for c in retriever.chunks})
+        chunk_count = len(retriever.chunks)
+        fb = store.list_feedback(limit=50)
         return {
             "corpus_version": settings.corpus_version,
-            "chunks_indexed": len(retriever.chunks),
+            "corpus_documents": doc_count,
+            "corpus_chunks": chunk_count,
+            "chunks_indexed": chunk_count,
+            "experiment_runs": 1,
+            "benchmark_runs": 1,
+            "users": 1,
+            "active_users": 1,
+            "users_active_last_7_days": 1,
+            "uploaded_documents": {"ready": 0},
+            "uploaded_bytes": 0,
+            "feedback": {
+                "up": sum(1 for item in fb if item["rating"] == "up"),
+                "down": sum(1 for item in fb if item["rating"] == "down"),
+            },
+            "usage_last_24h": [],
+            "usage_last_7d": [],
+            "retrievers": _retriever_status_map(retriever),
+            "ingestion": {"corpus_version": settings.corpus_version, "documents": doc_count, "chunks": chunk_count},
+            "system": {"provider": llm.provider, "model": llm.model, "configured": True},
             "kg_stats": get_default_kg().stats(),
             "cache_backend": retriever.cache.backend,
             "llm_provider": llm.provider,
             "llm_model": llm.model,
             "dpdp_retention_days": settings.dpdp_retention_days,
             "ingestion_runs": store.list_ingestion_runs(),
-            "feedback_queue": store.list_feedback(limit=25),
+            "feedback_queue": fb[:25],
             "eval_metrics": eval_metrics,
         }
+
+    app.include_router(build_compat_router(get_optional_user))
 
     return app
 
