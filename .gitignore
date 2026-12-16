@@ -10,6 +10,8 @@ venv/
 
 # Node
 node_modules/
+apps/web/.next/
+apps/web/out/
 frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
@@ -28,6 +30,7 @@ frontend/.vite/
 !/data/processed/README.md
 /data/indices/*
 !/data/indices/README.md
+/data/models/
 *.db
 *.sqlite3
 mlruns/
