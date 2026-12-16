@@ -207,8 +207,9 @@ def create_app(database_url: str | None = None) -> FastAPI:
     # --- Auth ---
     @app.post("/api/v1/auth/register", tags=["auth"])
     def register(payload: RegisterRequest, request: Request) -> dict[str, Any]:
+        email = payload.email.strip() or f"{payload.username}@nyayaai.local"
         try:
-            user = store.create_user(payload.username, payload.email, payload.password)
+            user = store.create_user(payload.username, email, payload.password)
         except ValueError as err:
             raise HTTPException(status_code=409, detail=str(err)) from err
         token = _create_token(user["username"], user["role"])
@@ -216,6 +217,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         return {"access_token": token, "token_type": "bearer", "user": user}
 
     @app.post("/api/v1/auth/login", tags=["auth"])
+    @app.post("/api/v1/auth/token", tags=["auth"])
     def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
         user = store.authenticate_user(payload.username, payload.password)
         if user is None:
