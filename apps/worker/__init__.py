@@ -1,0 +1,1 @@
+"""NyayaAI Celery Worker Application."""

@@ -1,0 +1,1 @@
+"""NyayaAI FastAPI Server."""
