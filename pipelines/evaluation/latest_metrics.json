@@ -1,0 +1,55 @@
+{
+  "generated_at": "2026-12-16T16:56:14.058791+00:00",
+  "golden_set_size": 127,
+  "ablations": [
+    {
+      "name": "Base LLM (No RAG)",
+      "recall_at_5": 0.0,
+      "mrr": 0.0,
+      "faithfulness": 0.0,
+      "citation_accuracy": 0.1142,
+      "hallucination_rate": 1.0,
+      "latency_p50_ms": 0.09,
+      "latency_p95_ms": 0.13,
+      "cost_per_query_usd": 0.0
+    },
+    {
+      "name": "RAG (BM25 Only)",
+      "recall_at_5": 1.0,
+      "mrr": 0.9961,
+      "faithfulness": 0.9297,
+      "citation_accuracy": 0.9815,
+      "hallucination_rate": 0.0494,
+      "latency_p50_ms": 5.62,
+      "latency_p95_ms": 7.54,
+      "cost_per_query_usd": 0.0
+    },
+    {
+      "name": "RAG + Hybrid + Reranker",
+      "recall_at_5": 1.0,
+      "mrr": 0.9948,
+      "faithfulness": 0.9383,
+      "citation_accuracy": 0.9809,
+      "hallucination_rate": 0.0458,
+      "latency_p50_ms": 6.94,
+      "latency_p95_ms": 8.97,
+      "cost_per_query_usd": 0.0
+    },
+    {
+      "name": "RAG + Reranker + Verifier (NyayaAI v2)",
+      "recall_at_5": 1.0,
+      "mrr": 0.9948,
+      "faithfulness": 0.9383,
+      "citation_accuracy": 0.9809,
+      "hallucination_rate": 0.0,
+      "latency_p50_ms": 1.56,
+      "latency_p95_ms": 3.0,
+      "cost_per_query_usd": 0.0
+    }
+  ],
+  "thresholds": {
+    "min_recall": 0.8,
+    "min_citation_accuracy": 0.9
+  },
+  "ci_passed": true
+}

@@ -1,6 +1,5 @@
-.PHONY: setup install fetch-data ingest dense-index migrate api web lint test experiment docker-up docker-down
+.PHONY: setup install ingest eval train drift api worker web lint typecheck test docker-up docker-down
 
-# On Windows the virtualenv uses Scripts/; elsewhere bin/.
 VENV_BIN ?= $(if $(wildcard .venv/Scripts),.venv/Scripts,.venv/bin)
 PY := $(VENV_BIN)/python
 
@@ -8,42 +7,41 @@ setup:
 	python -m venv .venv
 	$(PY) -m pip install --upgrade pip
 	$(PY) -m pip install -e ".[dev]"
-	npm --prefix frontend ci
-
-install:
-	$(PY) -m pip install -e ".[dev]"
-	npm --prefix frontend ci
-
-fetch-data:
-	$(PY) scripts/fetch_aila_corpus.py --output data/raw/aila_corpus.jsonl --evaluation-output-dir data/processed/aila_evaluation
+	npm --prefix apps/web install
 
 ingest:
-	$(PY) -m backend.app.services.ingestion.cli --config configs/render-data.yaml
-	$(PY) -m evaluation.seed_aila_benchmark
+	$(PY) -m pipelines.ingestion.flow
 
-dense-index:
-	$(PY) scripts/build_dense_index.py
+eval:
+	$(PY) -m pipelines.evaluation.run_eval --ci-gate
 
-migrate:
-	$(VENV_BIN)/alembic upgrade head
+train:
+	$(PY) -m pipelines.training.train_embeddings
+	$(PY) -m pipelines.training.train_lora
+
+drift:
+	$(PY) -m infra.evidently.drift_report
 
 api:
-	$(PY) -m uvicorn backend.app.main:app --reload --port 8000
+	$(PY) -m uvicorn apps.api.main:app --reload --port 8000
+
+worker:
+	$(VENV_BIN)/celery -A apps.worker.celery_app worker --loglevel=info
 
 web:
-	npm --prefix frontend run dev
+	npm --prefix apps/web run dev
 
 lint:
-	$(PY) -m ruff check backend/app backend/tests evaluation scripts
-	$(PY) -m ruff format --check backend/app backend/tests evaluation scripts
+	$(PY) -m ruff check packages apps pipelines tests
+	npm --prefix apps/web run lint
+
+typecheck:
+	$(PY) -m mypy packages/rag packages/legal_kg packages/agents apps/api
+	npm --prefix apps/web run typecheck
 
 test:
-	$(PY) -m pytest -q
-	npm --prefix frontend test
-	npm --prefix frontend run build
-
-experiment:
-	$(PY) -m evaluation.run_experiment --config configs/experiment.yaml
+	$(PY) -m pytest tests/ --cov=packages/rag --cov=packages/agents --cov=packages/legal_kg --cov-report=term-missing --cov-fail-under=70
+	npm --prefix apps/web run build
 
 docker-up:
 	docker compose up --build
