@@ -1,0 +1,35 @@
+stages:
+  ingest:
+    cmd: python -m pipelines.ingestion.flow
+    deps:
+      - packages/rag/corpus.py
+      - packages/rag/chunker.py
+      - pipelines/ingestion/flow.py
+    outs:
+      - data/processed/legal_chunks.jsonl
+      - data/processed/corpus_manifest.json
+
+  train_embeddings:
+    cmd: python -m pipelines.training.train_embeddings
+    deps:
+      - data/processed/legal_chunks.jsonl
+      - pipelines/evaluation/golden_set.jsonl
+      - pipelines/training/train_embeddings.py
+    outs:
+      - data/models/legal_embedder/corpus_embeddings.npy
+    metrics:
+      - data/models/legal_embedder/training_summary.json:
+          cache: false
+
+  evaluate:
+    cmd: python -m pipelines.evaluation.run_eval
+    deps:
+      - data/processed/legal_chunks.jsonl
+      - pipelines/evaluation/golden_set.jsonl
+      - pipelines/evaluation/run_eval.py
+    metrics:
+      - pipelines/evaluation/latest_metrics.json:
+          cache: false
+    outs:
+      - docs/eval_report.md:
+          cache: false

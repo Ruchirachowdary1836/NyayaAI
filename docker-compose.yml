@@ -1,10 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-nyayaai}
       POSTGRES_USER: ${POSTGRES_USER:-nyayaai}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nyayaai-local-pass}
     ports:
       - "5432:5432"
     volumes:
@@ -15,67 +15,120 @@ services:
       timeout: 5s
       retries: 10
 
-  backend:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
     build:
       context: .
-      dockerfile: docker/backend.Dockerfile
-      args:
-        EXTRAS: ${BACKEND_EXTRAS:-}
+      dockerfile: infra/docker/api.Dockerfile
     environment:
       APP_ENV: ${APP_ENV:-development}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-nyayaai}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-nyayaai}
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
-      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:5173"]}'
-      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
-      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
-      ENABLED_RETRIEVERS: '${ENABLED_RETRIEVERS:-["bm25"]}'
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
-      GENERATOR_PROVIDER: ${GENERATOR_PROVIDER:-ollama}
-      OLLAMA_BASE_URL: http://ollama:11434
-      GENERATOR_MODEL: ${GENERATOR_MODEL:-llama3.1:8b}
-      GENERATOR_API_BASE_URL: ${GENERATOR_API_BASE_URL:-https://api.openai.com/v1}
-      GENERATOR_API_KEY: ${GENERATOR_API_KEY:-}
-      PORT: 8000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nyayaai}:${POSTGRES_PASSWORD:-nyayaai-local-pass}@postgres:5432/${POSTGRES_DB:-nyayaai}
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-nyayaai-local-dev-secret-change-in-production-32chars}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      LLM_PROVIDER: ${LLM_PROVIDER:-groq}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: http://langfuse:3000
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      DPDP_RETENTION_DAYS: ${DPDP_RETENTION_DAYS:-90}
+    ports:
+      - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
-      ollama:
-        condition: service_started
-    ports:
-      - "8000:8000"
-    volumes:
-      # Persist the dense embedding cache across container restarts.
-      - dense_index:/workspace/data/indices
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
+      redis:
+        condition: service_healthy
 
-  frontend:
-    image: node:20-alpine
-    working_dir: /workspace/frontend
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
     environment:
-      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
-    volumes:
-      - ./frontend:/workspace/frontend
-      - frontend_node_modules:/workspace/frontend/node_modules
-    command: sh -lc "npm ci && npm run dev -- --host 0.0.0.0 --port 5173"
-    ports:
-      - "5173:5173"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nyayaai}:${POSTGRES_PASSWORD:-nyayaai-local-pass}@postgres:5432/${POSTGRES_DB:-nyayaai}
+      REDIS_URL: redis://redis:6379/0
+      MLFLOW_TRACKING_URI: http://mlflow:5000
     depends_on:
-      - backend
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
-  ollama:
-    image: ollama/ollama:0.3.14
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
     ports:
-      - "11434:11434"
+      - "3000:3000"
+    depends_on:
+      - api
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.15.1
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow/mlflow.db --default-artifact-root /mlflow/artifacts
+    ports:
+      - "5000:5000"
     volumes:
-      - ollama_data:/root/.ollama
+      - mlflow_data:/mlflow
+
+  langfuse:
+    image: langfuse/langfuse:2
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nyayaai}:${POSTGRES_PASSWORD:-nyayaai-local-pass}@postgres:5432/${POSTGRES_DB:-nyayaai}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-nyayaai-langfuse-secret-32chars}
+      SALT: ${LANGFUSE_SALT:-nyayaai-langfuse-salt}
+      NEXTAUTH_URL: http://localhost:3001
+    ports:
+      - "3001:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-nyayaai-grafana}
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3002:3000"
+    depends_on:
+      - prometheus
+
+  prefect:
+    image: prefecthq/prefect:3-python3.11
+    command: prefect server start --host 0.0.0.0 --port 4200
+    ports:
+      - "4200:4200"
 
 volumes:
   postgres_data:
-  frontend_node_modules:
-  ollama_data:
-  dense_index:
+  mlflow_data:
+  grafana_data:

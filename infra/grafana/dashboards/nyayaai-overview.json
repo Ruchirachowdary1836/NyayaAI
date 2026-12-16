@@ -1,0 +1,51 @@
+{
+  "title": "NyayaAI Legal RAG & Multi-Agent MLOps",
+  "uid": "nyayaai-mlops",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total HTTP Requests",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(nyayaai_http_requests_total)" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Agent Runs (Total)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(nyayaai_agent_runs_total)" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Estimated LLM Cost (USD)",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(nyayaai_llm_cost_usd_total)" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Avg Citation Accuracy",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "rate(nyayaai_citation_accuracy_sum[5m]) / rate(nyayaai_citation_accuracy_count[5m])" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Request Latency p95 (s)",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(nyayaai_http_request_duration_seconds_bucket[5m])) by (le))" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "LLM Tokens Consumed by Provider",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [{ "expr": "sum by (provider, kind) (rate(nyayaai_llm_tokens_total[5m]))" }]
+    }
+  ]
+}
