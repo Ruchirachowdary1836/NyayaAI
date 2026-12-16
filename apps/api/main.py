@@ -130,6 +130,17 @@ def create_app(database_url: str | None = None) -> FastAPI:
     )
 
     store = PlatformStore(database_url or settings.database_url)
+    if settings.initial_admin_username and settings.initial_admin_password:
+        try:
+            store.create_user(
+                settings.initial_admin_username,
+                f"{settings.initial_admin_username}@nyayaai.local",
+                settings.initial_admin_password,
+                role="admin",
+            )
+            logger.info("Bootstrapped initial admin user=%s", settings.initial_admin_username)
+        except ValueError:
+            pass  # Admin user already exists
     retriever = get_default_retriever()
     llm = LLMClient(
         provider=settings.llm_provider,

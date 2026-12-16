@@ -20,6 +20,8 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = "nyayaai-local-dev-secret-change-in-production-32chars"
     jwt_expire_minutes: int = 120
+    initial_admin_username: str = ""
+    initial_admin_password: str = ""
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173"
 
     llm_provider: str = "groq"
