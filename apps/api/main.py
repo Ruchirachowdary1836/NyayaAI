@@ -40,6 +40,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from apps.api.compat_v1 import _hit_to_v1, _retriever_status_map, build_compat_router
 from apps.api.config import Settings, get_settings
+from apps.api.flagship import router as flagship_router
 from apps.api.observability import (
     AGENT_RUNS,
     CITATION_ACCURACY,
@@ -553,6 +554,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         }
 
     app.include_router(build_compat_router(get_optional_user))
+    app.include_router(flagship_router)
 
     return app
 

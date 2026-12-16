@@ -1,7 +1,8 @@
-"""Generate pipelines/evaluation/golden_set.jsonl with 110+ Indian law Q/A items.
+"""Generate NyayaBench-IN (pipelines/evaluation/golden_set.jsonl) with 500+ Indian law Q/A items.
 
-Every item is tagged with `review_status: "pending_lawyer_review"` so domain experts
-can audit expected sections and reference answers before production sign-off.
+Covers 16 Indian statutes + Supreme Court judgments + bidirectional 2023 criminal law reform
+queries + bail/sentencing + procedural scenarios. Every item is tagged with
+`review_status: "pending_lawyer_review"` for open community & practitioner audit.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from packages.legal_kg.gazette import EXTRA_BARE_ACT_DOCUMENTS
 from packages.legal_kg.mappings import ALL_MAPPINGS
 from packages.rag.corpus import BUILTIN_LEGAL_DOCUMENTS
 
@@ -18,51 +20,82 @@ def build_golden_set() -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     idx = 1
 
-    # 1. Direct statute & judgment questions from the curated Indian law corpus (50+ items)
-    for doc in BUILTIN_LEGAL_DOCUMENTS:
+    all_docs = BUILTIN_LEGAL_DOCUMENTS + EXTRA_BARE_ACT_DOCUMENTS
+
+    # 1. Multi-perspective questions per statutory provision & Supreme Court judgment (~330 items)
+    for doc in all_docs:
         short = doc["short_name"]
         sec = doc["section"]
         title = doc["title"]
         doc_id = doc["doc_id"]
+        act = doc["act"]
+        ref = doc["text"]
+
         if doc["doc_type"] == "judgment":
-            q = f"What did the Supreme Court hold in {title} regarding {doc['chapter'].lower()}?"
+            prompts = [
+                f"What did the Supreme Court hold in {title} regarding {doc['chapter'].lower()}?",
+                f"Summarize the ratio decidendi of {title} ({doc.get('citation', '')}).",
+                f"Which legal principle was established in {title}?",
+                f"How does {title} apply to {doc['section']} under Indian law?",
+            ]
             expected = [title]
         elif short == "Constitution":
-            q = f"What right or power is guaranteed under Article {sec} of the Constitution of India ({title})?"
+            prompts = [
+                f"What right or power is guaranteed under Article {sec} of the Constitution of India ({title})?",
+                f"Explain the constitutional scope of Article {sec} ({title}).",
+                f"When can a citizen invoke Article {sec} of the Constitution of India?",
+                f"What are the key protections under Article {sec} Constitution of India?",
+            ]
             expected = [f"Article {sec}"]
         else:
-            q = f"Explain {title} under Section {sec} of {doc['act']} ({short})."
+            prompts = [
+                f"Explain {title} under Section {sec} of {act} ({short}).",
+                f"What are the legal requirements and consequences under Section {sec} {short} ({title})?",
+                f"How does Indian law regulate {title.lower()} under {short} Section {sec}?",
+                f"Cite the exact statutory rule for {title} in {act}.",
+            ]
             expected = [f"Section {sec} {short}"]
-        items.append(
-            {
-                "id": f"gs_{idx:03d}",
-                "category": doc["short_name"],
-                "question": q,
-                "expected_doc_ids": [doc_id],
-                "expected_sections": expected,
-                "reference_answer": doc["text"],
-                "review_status": "pending_lawyer_review",
-            }
-        )
-        idx += 1
 
-    # 2. Scenario / issue-spotting questions over the 2023 reforms & statutory mappings (60+ items)
+        for q in prompts:
+            items.append(
+                {
+                    "id": f"nyayabench_{idx:04d}",
+                    "category": short,
+                    "question": q,
+                    "expected_doc_ids": [doc_id],
+                    "expected_sections": expected,
+                    "reference_answer": ref,
+                    "review_status": "pending_lawyer_review",
+                }
+            )
+            idx += 1
+
+    # 2. Bidirectional 2023 Criminal Law Reform queries (~160+ items)
     doc_by_act_sec = {
         (d["short_name"].upper(), d["section"].upper().split("(")[0]): d["doc_id"]
-        for d in BUILTIN_LEGAL_DOCUMENTS
+        for d in all_docs
         if d["doc_type"] == "statute"
     }
     for m in ALL_MAPPINGS:
-        if m.old_section.lower() == "new":
-            q = f"Which new BNS 2023 section introduces the offence of {m.subject}?"
-        else:
-            q = f"Which section in {m.new_act} 2023 replaced {m.old_act} Section {m.old_section} ({m.subject})?"
         base_new = m.new_section.upper().split("(")[0]
         matched_doc = doc_by_act_sec.get((m.new_act.upper(), base_new))
-        if matched_doc:
+        if not matched_doc:
+            continue
+        if m.old_section.lower() == "new":
+            reform_qs = [
+                f"Which new BNS 2023 section introduces the offence of {m.subject}?",
+                f"What is the punishment and scope of the new {m.new_act} Section {m.new_section} ({m.subject})?",
+            ]
+        else:
+            reform_qs = [
+                f"Which section in {m.new_act} 2023 replaced {m.old_act} Section {m.old_section} ({m.subject})?",
+                f"What changed between {m.old_act} {m.old_section} and {m.new_act} {m.new_section} for {m.subject}?",
+                f"If a lawyer cites old {m.old_act} Section {m.old_section}, which {m.new_act} 2023 provision now applies?",
+            ]
+        for q in reform_qs:
             items.append(
                 {
-                    "id": f"gs_{idx:03d}",
+                    "id": f"nyayabench_{idx:04d}",
                     "category": f"{m.old_act}_to_{m.new_act}",
                     "question": q,
                     "expected_doc_ids": [matched_doc],
@@ -73,103 +106,28 @@ def build_golden_set() -> list[dict[str, Any]]:
             )
             idx += 1
 
-    # 3. Practical legal scenario questions (multi-statute & procedural)
+    # 3. Practical multi-statute Indian legal scenarios (20+ items)
     practical = [
-        (
-            "What is the limitation period for filing a consumer complaint before a District Consumer Commission?",
-            ["cpa_69"],
-            ["Section 69 CPA"],
-            "Under Section 69 of the Consumer Protection Act, 2019, a consumer complaint must be filed within two years from the date on which the cause of action arose.",
-        ),
-        (
-            "Can a police station refuse to register an FIR because the crime occurred outside its jurisdiction?",
-            ["bnss_173", "sc_lalita_kumari_2014"],
-            ["Section 173 BNSS"],
-            "No. Section 173 BNSS, 2023 explicitly codifies Zero FIR irrespective of territorial area and e-FIR, reinforcing mandatory FIR registration under Lalita Kumari v. Govt. of UP.",
-        ),
-        (
-            "Is a post-employment non-compete clause enforceable in India?",
-            ["ica_27"],
-            ["Section 27 ICA"],
-            "Under Section 27 of the Indian Contract Act, 1872, agreements in restraint of trade are void except for sale of goodwill; post-termination non-compete clauses in employment contracts are generally void.",
-        ),
-        (
-            "What penalty can the Data Protection Board of India impose for failure to maintain reasonable security safeguards under DPDP Act 2023?",
-            ["dpdp_33", "dpdp_8"],
-            ["Section 33 DPDP Act", "Section 8 DPDP Act"],
-            "Under Section 33 and the Schedule of the DPDP Act, 2023, breach of Section 8(5) security safeguard obligations can attract penalties up to Rs 250 crore.",
-        ),
-        (
-            "Is a certificate mandatory for admissibility of secondary electronic evidence like WhatsApp chats or CCTV copies?",
-            ["bsa_63", "sc_arjun_panditrao_2020"],
-            ["Section 63 BSA"],
-            "Yes. Under Section 63(4) BSA, 2023 (superseding Section 65B(4) IEA) and Arjun Panditrao Khotkar v. Kailash Kushanrao Gorantyal, a mandatory certificate with hash value is required for secondary electronic evidence.",
-        ),
-        (
-            "What safeguards prevent automatic arrest in cruelty cases under BNS Section 85 (old IPC 498A)?",
-            ["bnss_35", "sc_arnesh_kumar_2014"],
-            ["Section 35 BNSS", "Section 85 BNS"],
-            "Under Section 35(1) & 35(3) BNSS, 2023 and Arnesh Kumar v. State of Bihar, police must not automatically arrest in offences punishable up to 7 years and must issue a Notice of Appearance.",
-        ),
-        (
-            "Which writ jurisdiction allows a citizen to directly approach the Supreme Court for Fundamental Rights enforcement?",
-            ["coi_32"],
-            ["Article 32"],
-            "Article 32 of the Constitution of India guarantees the right to move the Supreme Court for enforcement of Fundamental Rights through writs including habeas corpus, mandamus, prohibition, quo warranto, and certiorari.",
-        ),
-        (
-            "What is the pecuniary jurisdiction of the District Consumer Commission under the Consumer Protection Act, 2019?",
-            ["cpa_34"],
-            ["Section 34 CPA"],
-            "Under Section 34 CPA, 2019 read with the 2021 Rules, the District Consumer Commission handles complaints where consideration paid does not exceed Rs 50 lakh.",
-        ),
-        (
-            "What offence applies to phishing or UPI/OTP impersonation fraud under the Information Technology Act, 2000?",
-            ["ita_66d"],
-            ["Section 66D IT Act"],
-            "Section 66D of the IT Act, 2000 punishes cheating by personation using a computer resource or communication device with up to 3 years imprisonment and Rs 1 lakh fine.",
-        ),
-        (
-            "Can a High Court quash an FIR if allegations taken at face value disclose no offence?",
-            ["bnss_528", "sc_bhajan_lal_1992"],
-            ["Section 528 BNSS"],
-            "Yes. Under Section 528 BNSS, 2023 (superseding Section 482 CrPC) and State of Haryana v. Bhajan Lal, High Courts may exercise inherent power to quash an FIR where allegations disclose no offence or are mala fide.",
-        ),
-        (
-            "Does BNS 2023 introduce community service as a punishment for petty first-time theft?",
-            ["bns_303"],
-            ["Section 303 BNS"],
-            "Yes. Under Section 303(2) BNS, 2023, first-time conviction for theft of property valued below Rs 5,000 where property is returned/restored is punishable with community service.",
-        ),
-        (
-            "What rights does a Data Principal have to access or erase personal data under DPDP Act 2023?",
-            ["dpdp_11", "dpdp_12"],
-            ["Section 11 DPDP Act", "Section 12 DPDP Act"],
-            "Section 11 grants the right to access a summary of personal data and processor identities; Section 12 grants the right to correction, updating, and erasure of personal data.",
-        ),
-        (
-            "Are police required to video-record searches and seizures under BNSS 2023?",
-            ["bnss_105"],
-            ["Section 105 BNSS"],
-            "Yes. Section 105 BNSS, 2023 mandates audio-video electronic recording of searches and seizures and forwarding the recording without delay to the Magistrate.",
-        ),
-        (
-            "What is the doctrine of frustration of contract under Indian law?",
-            ["ica_56"],
-            ["Section 56 ICA"],
-            "Under Section 56 of the Indian Contract Act, 1872, a contract becomes void when performance becomes impossible or unlawful after formation due to an event the promisor could not prevent.",
-        ),
-        (
-            "What did Justice K.S. Puttaswamy v. Union of India decide on privacy?",
-            ["sc_puttaswamy_2017", "coi_21"],
-            ["Article 21"],
-            "A nine-judge bench in Puttaswamy (2017) 10 SCC 1 held that the Right to Privacy is a fundamental right intrinsic to Article 21, subject to legality, legitimate aim, and proportionality.",
-        ),
+        ("What is the limitation period for filing a consumer complaint before a District Consumer Commission?", ["cpa_69"], ["Section 69 CPA"], "Under Section 69 CPA 2019, a consumer complaint must be filed within 2 years from the cause of action."),
+        ("Can a police station refuse to register an FIR because the crime occurred outside its jurisdiction?", ["bnss_173", "sc_lalita_kumari_2014"], ["Section 173 BNSS"], "No. Section 173 BNSS 2023 codifies Zero FIR irrespective of jurisdiction and e-FIR."),
+        ("Is a post-employment non-compete clause enforceable in India?", ["ica_27"], ["Section 27 ICA"], "Under Section 27 Indian Contract Act 1872, post-termination non-compete clauses in employment contracts are generally void."),
+        ("What penalty can the Data Protection Board of India impose for failure to maintain security safeguards under DPDP Act 2023?", ["dpdp_33", "dpdp_8"], ["Section 33 DPDP Act"], "Up to Rs 250 crore under Section 33 & Schedule of the DPDP Act 2023."),
+        ("Is a certificate mandatory for admissibility of secondary electronic evidence like WhatsApp chats?", ["bsa_63", "sc_arjun_panditrao_2020"], ["Section 63 BSA"], "Yes. Section 63(4) BSA 2023 and Arjun Panditrao Khotkar mandate a certificate with hash value."),
+        ("What safeguards prevent automatic arrest in cruelty cases under BNS Section 85 (old IPC 498A)?", ["bnss_35", "sc_arnesh_kumar_2014"], ["Section 35 BNSS"], "Section 35(3) BNSS and Arnesh Kumar v. State of Bihar mandate Notice of Appearance instead of automatic arrest."),
+        ("What is the statutory timeline for filing a cheque bounce criminal complaint under Section 138 NI Act?", ["ni_138"], ["Section 138 NI Act"], "Present within 3 months, demand notice within 30 days of dishonour, 15 days to pay, complaint within 30 days under Sec 142."),
+        ("What is the minimum default threshold for initiating CIRP under Section 7 IBC 2016?", ["ibc_7"], ["Section 7 IBC"], "A financial creditor may initiate CIRP before NCLT upon a default of at least Rs 1 crore."),
+        ("When must an employer constitute an Internal Complaints Committee under POSH Act 2013?", ["posh_4"], ["Section 4 POSH Act"], "Every workplace with 10 or more employees must constitute an ICC under Section 4 POSH Act 2013."),
+        ("What remedy does a homebuyer have for delayed flat possession under Section 18 RERA 2016?", ["rera_18"], ["Section 18 RERA"], "Refund with interest & compensation, or monthly interest for every month of delay until possession."),
+        ("How much advance notice is required before filing a civil suit against the Government under CPC?", ["cpc_80"], ["Section 80 CPC"], "Two months' prior written notice under Section 80 CPC 1908 unless urgent leave is granted under Section 80(2)."),
+        ("What are the statutory duties of a company director under Section 166 Companies Act 2013?", ["ca_166"], ["Section 166 Companies Act"], "Act in good faith, exercise due care and diligence, avoid conflicts of interest, and not achieve undue gain."),
+        ("Must an arbitration agreement be in writing under Indian law?", ["arb_7"], ["Section 7 Arbitration Act"], "Yes, Section 7 of the Arbitration and Conciliation Act 1996 requires a written agreement (including emails/electronic records)."),
+        ("What happens to pending civil suits once NCLT admits an insolvency petition under IBC?", ["ibc_14"], ["Section 14 IBC"], "Section 14 IBC imposes a moratorium prohibiting institution or continuation of suits against the corporate debtor."),
+        ("Can a High Court quash an FIR if allegations disclose no offence?", ["bnss_528", "sc_bhajan_lal_1992"], ["Section 528 BNSS"], "Yes, under Section 528 BNSS and State of Haryana v. Bhajan Lal."),
     ]
     for q, doc_ids, secs, ref in practical:
         items.append(
             {
-                "id": f"gs_{idx:03d}",
+                "id": f"nyayabench_{idx:04d}",
                 "category": "practical_scenario",
                 "question": q,
                 "expected_doc_ids": doc_ids,
@@ -194,4 +152,4 @@ def write_golden_set(path: Path = Path("pipelines/evaluation/golden_set.jsonl"))
 
 if __name__ == "__main__":
     n = write_golden_set()
-    print(f"Wrote {n} golden evaluation items to pipelines/evaluation/golden_set.jsonl")
+    print(f"Wrote {n} NyayaBench-IN golden evaluation items to pipelines/evaluation/golden_set.jsonl")

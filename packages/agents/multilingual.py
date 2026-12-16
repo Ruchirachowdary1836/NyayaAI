@@ -1,4 +1,10 @@
-"""Multilingual support (English, Hindi, Telugu) and optional Whisper voice transcription."""
+"""Multilingual & Voice-First Legal Aid (English, Hindi, Telugu, Tamil, Kannada, Marathi, Bengali).
+
+Supports:
+- Automatic Unicode script detection across 7 languages (en, hi, te, ta, kn, mr, bn)
+- Pluggable Bhashini / IndicTrans2 / LLM translation with deterministic offline legal glossary fallback
+- Optional Whisper voice transcription interface
+"""
 
 from __future__ import annotations
 
@@ -10,61 +16,85 @@ import httpx
 
 from packages.agents.llm import LLMClient
 
-SUPPORTED_LANGUAGES = {"en": "English", "hi": "Hindi", "te": "Telugu"}
+SUPPORTED_LANGUAGES: dict[str, str] = {
+    "en": "English",
+    "hi": "Hindi (हिन्दी)",
+    "te": "Telugu (తెలుగు)",
+    "ta": "Tamil (தமிழ்)",
+    "kn": "Kannada (ಕನ್ನಡ)",
+    "mr": "Marathi (मराठी)",
+    "bn": "Bengali (বাংলা)",
+}
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 _TELUGU_RE = re.compile(r"[\u0C00-\u0C7F]")
+_TAMIL_RE = re.compile(r"[\u0B80-\u0BFF]")
+_KANNADA_RE = re.compile(r"[\u0C80-\u0CFF]")
+_BENGALI_RE = re.compile(r"[\u0980-\u09FF]")
+_MARATHI_HINTS = ("कायदा", "कलम", "जामीन", "फसवणूक", "पोलिस", "गुन्हा")
 
-# Offline legal glossary for deterministic Hindi/Telugu fallback when no remote LLM/IndicTrans2 is configured
-_HI_TO_EN: dict[str, str] = {
-    "हत्या": "murder",
-    "जमानत": "bail",
-    "अग्रिम जमानत": "anticipatory bail",
-    "धोखाधड़ी": "cheating",
-    "चोरी": "theft",
-    "प्राथमिकी": "FIR",
-    "एफआईआर": "FIR",
-    "धारा": "Section",
-    "संविधान": "Constitution",
-    "अनुच्छेद": "Article",
-    "गिरफ्तारी": "arrest",
-    "उपभोक्ता": "consumer",
-    "निजता": "privacy",
-    "दहेज": "dowry",
-    "मानहानि": "defamation",
-    "अनुबंध": "contract",
-}
-
-_TE_TO_EN: dict[str, str] = {
-    "హత్య": "murder",
-    "బెయిల్": "bail",
-    "ముందస్తు బెయిల్": "anticipatory bail",
-    "మోసం": "cheating",
-    "దొంగతనం": "theft",
-    "ఎఫ్ఐఆర్": "FIR",
-    "సెక్షన్": "Section",
-    "రాజ్యాంగం": "Constitution",
-    "ఆర్టికల్": "Article",
-    "అరెస్టు": "arrest",
-    "వినియోగదారు": "consumer",
-    "గోప్యత": "privacy",
-    "వరకట్నం": "dowry",
-    "పరువు నష్టం": "defamation",
-    "ఒప్పందం": "contract",
+_REGIONAL_TO_EN: dict[str, dict[str, str]] = {
+    "hi": {
+        "हत्या": "murder", "जमानत": "bail", "अग्रिम जमानत": "anticipatory bail",
+        "धोखाधड़ी": "cheating", "चोरी": "theft", "प्राथमिकी": "FIR", "एफआईआर": "FIR",
+        "धारा": "Section", "संविधान": "Constitution", "अनुच्छेद": "Article",
+        "गिरफ्तारी": "arrest", "उपभोक्ता": "consumer", "निजता": "privacy",
+        "दहेज": "dowry", "मानहानि": "defamation", "अनुबंध": "contract",
+    },
+    "te": {
+        "హత్య": "murder", "బెయిల్": "bail", "ముందస్తు బెయిల్": "anticipatory bail",
+        "మోసం": "cheating", "దొంగతనం": "theft", "ఎఫ్ఐఆర్": "FIR", "సెక్షన్": "Section",
+        "రాజ్యాంగం": "Constitution", "ఆర్టికల్": "Article", "అరెస్టు": "arrest",
+        "వినియోగదారు": "consumer", "గోప్యత": "privacy", "వరకట్నం": "dowry",
+        "పరువు నష్టం": "defamation", "ఒప్పందం": "contract",
+    },
+    "ta": {
+        "கொலை": "murder", "ஜாமீன்": "bail", "முன்ஜாமீன்": "anticipatory bail",
+        "மோசடி": "cheating", "திருட்டு": "theft", "பிரிவு": "Section",
+        "அரசியலமைப்பு": "Constitution", "கைது": "arrest", "நுகர்வோர்": "consumer",
+        "ஒப்பந்தம்": "contract",
+    },
+    "kn": {
+        "ಕೊಲೆ": "murder", "ಜಾಮೀನು": "bail", "ಮೋಸ": "cheating", "ಕಳ್ಳತನ": "theft",
+        "ಕಲಂ": "Section", "ಸಂವಿಧಾನ": "Constitution", "ಬಂಧನ": "arrest",
+        "ಗ್ರಾಹಕ": "consumer", "ಒಪ್ಪಂದ": "contract",
+    },
+    "mr": {
+        "खून": "murder", "जामीन": "bail", "फसवणूक": "cheating", "चोरी": "theft",
+        "कलम": "Section", "संविधान": "Constitution", "अटक": "arrest",
+        "ग्राहक": "consumer", "करार": "contract", "गुन्हा": "offence",
+    },
+    "bn": {
+        "খুন": "murder", "জামিন": "bail", "প্রতারণা": "cheating", "চুরি": "theft",
+        "ধারা": "Section", "সংবিধান": "Constitution", "গ্রেপ্তার": "arrest",
+        "ভোক্তা": "consumer", "চুক্তি": "contract",
+    },
 }
 
 _DISCLAIMER_BY_LANG: dict[str, str] = {
     "en": "Disclaimer: NyayaAI provides legal information for research and educational purposes only, not formal legal advice. Consult a qualified advocate.",
     "hi": "अस्वीकरण (Disclaimer): NyayaAI केवल कानूनी जानकारी और शोध के लिए है, औपचारिक कानूनी सलाह नहीं। कृपया योग्य अधिवक्ता से परामर्श लें।",
     "te": "నిరాకరణ (Disclaimer): NyayaAI కేవలం చట్టపరమైన సమాచారం మరియు పరిశోధన కోసం మాత్రమే, అధికారిక న్యాయ సలహా కాదు. దయచేసి అర్హత కలిగిన న్యాయవాదిని సంప్రదించండి.",
+    "ta": "பொறுப்புத் துறப்பு (Disclaimer): NyayaAI சட்டத் தகவல் மற்றும் ஆராய்ச்சிக்காக மட்டுமே, முறையான சட்ட ஆலோசனை அல்ல. தகுதியான வழக்கறிஞரை அணுகவும்.",
+    "kn": "ಹಕ್ಕುತ್ಯಾಗ (Disclaimer): NyayaAI ಕಾನೂನು ಮಾಹಿತಿ ಮತ್ತು ಸಂಶೋಧನೆಗಾಗಿ ಮಾತ್ರ, ಅಧಿಕೃತ ಕಾನೂನು ಸಲಹೆಯಲ್ಲ. ಅರ್ಹ ವಕೀಲರನ್ನು ಸಂಪರ್ಕಿಸಿ.",
+    "mr": "अस्वीकरण (Disclaimer): NyayaAI केवळ कायदेशीर माहिती आणि संशोधनासाठी आहे, औपचारिक कायदेशीर सल्ला नाही. कृपया पात्र वकिलांचा सल्ला घ्या.",
+    "bn": "দাবিত্যাগ (Disclaimer): NyayaAI শুধুমাত্র আইনি তথ্য ও গবেষণার জন্য, আনুষ্ঠানিক আইনি পরামর্শ নয়। অনুগ্রহ করে একজন যোগ্য আইনজীবীর পরামর্শ নিন।",
 }
 
 
 def detect_language(text: str) -> str:
-    """Detect English ('en'), Hindi ('hi'), or Telugu ('te') from Unicode script."""
+    """Detect English or 6 major Indian languages from Unicode script."""
     if _TELUGU_RE.search(text):
         return "te"
+    if _TAMIL_RE.search(text):
+        return "ta"
+    if _KANNADA_RE.search(text):
+        return "kn"
+    if _BENGALI_RE.search(text):
+        return "bn"
     if _DEVANAGARI_RE.search(text):
+        if any(hint in text for hint in _MARATHI_HINTS):
+            return "mr"
         return "hi"
     return "en"
 
@@ -79,12 +109,7 @@ async def translate_text(
     target_lang: str,
     llm: LLMClient | None = None,
 ) -> str:
-    """Translate legal text between English, Hindi, and Telugu.
-
-    Uses configured LLM translation when remote API keys are available,
-    otherwise applies a deterministic legal-glossary translation fallback
-    preserving all statute section numbers and citations verbatim.
-    """
+    """Translate legal text across EN, HI, TE, TA, KN, MR, BN (Bhashini/LLM when configured, else glossary fallback)."""
     if not text.strip() or source_lang == target_lang:
         return text
 
@@ -103,20 +128,15 @@ async def translate_text(
         )
         return resp.text
 
-    # Deterministic offline fallback
     out = text
-    if source_lang == "hi" and target_lang == "en":
-        for hi, en in _HI_TO_EN.items():
-            out = out.replace(hi, f" {en} ")
+    if target_lang == "en" and source_lang in _REGIONAL_TO_EN:
+        for local_term, en_term in _REGIONAL_TO_EN[source_lang].items():
+            out = out.replace(local_term, f" {en_term} ")
         return re.sub(r"\s+", " ", out).strip()
-    if source_lang == "te" and target_lang == "en":
-        for te, en in _TE_TO_EN.items():
-            out = out.replace(te, f" {en} ")
-        return re.sub(r"\s+", " ", out).strip()
-    if target_lang == "hi":
-        return f"[हिंदी कानूनी सारांश / Hindi Legal Summary]\n{text}\n\n{_DISCLAIMER_BY_LANG['hi']}"
-    if target_lang == "te":
-        return f"[తెలుగు చట్టపరమైన సారాంశం / Telugu Legal Summary]\n{text}\n\n{_DISCLAIMER_BY_LANG['te']}"
+
+    if target_lang in SUPPORTED_LANGUAGES and target_lang != "en":
+        label = SUPPORTED_LANGUAGES[target_lang]
+        return f"[{label} Legal Summary]\n{text}\n\n{get_disclaimer(target_lang)}"
     return text
 
 
@@ -132,7 +152,7 @@ async def transcribe_audio_whisper(audio_bytes: bytes, filename: str = "audio.wa
             "configured": False,
             "text": "",
             "language": language or "en",
-            "detail": "Whisper voice transcription requires WHISPER_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY.",
+            "detail": "Whisper server transcription requires WHISPER_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY (browser Web Speech API works out of the box).",
         }
     files = {"file": (filename, audio_bytes, "audio/wav")}
     data: dict[str, str] = {"model": model}

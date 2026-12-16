@@ -1031,9 +1031,11 @@ BUILTIN_LEGAL_DOCUMENTS: list[dict[str, Any]] = [
 
 
 def load_builtin_chunks(extra_jsonl_path: Path | None = None) -> list[LegalChunk]:
-    """Load the curated Indian legal corpus plus any additional ingested JSONL chunks."""
+    """Load the curated Indian legal corpus (16+ statutes & SC judgments) plus any ingested JSONL chunks."""
+    from packages.legal_kg.gazette import EXTRA_BARE_ACT_DOCUMENTS
+
     chunks: list[LegalChunk] = []
-    for doc in BUILTIN_LEGAL_DOCUMENTS:
+    for doc in BUILTIN_LEGAL_DOCUMENTS + EXTRA_BARE_ACT_DOCUMENTS:
         chunks.extend(chunk_legal_document(doc))
 
     if extra_jsonl_path and extra_jsonl_path.is_file():

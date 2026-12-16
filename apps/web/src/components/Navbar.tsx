@@ -10,6 +10,7 @@ import { AnimatedScalesLogo } from "@/components/LegalUI";
 const NAV_LINKS = [
   { href: "/", label: "Chambers" },
   { href: "/chat", label: "Legal Counsel" },
+  { href: "/suite", label: "Legal Suite" },
   { href: "/converter", label: "Law Converter" },
   { href: "/drafting", label: "Drafting Studio" },
   { href: "/matters", label: "Matters Vault" },

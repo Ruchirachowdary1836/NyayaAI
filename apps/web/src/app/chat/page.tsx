@@ -252,6 +252,10 @@ export default function ChatWorkspacePage() {
           <option value="en">Language: English</option>
           <option value="hi">Language: हिन्दी (Hindi)</option>
           <option value="te">Language: తెలుగు (Telugu)</option>
+          <option value="ta">Language: தமிழ் (Tamil)</option>
+          <option value="kn">Language: ಕನ್ನಡ (Kannada)</option>
+          <option value="mr">Language: मराठी (Marathi)</option>
+          <option value="bn">Language: বাংলা (Bengali)</option>
         </select>
 
         <select
