@@ -1,237 +1,215 @@
-# NyayaAI
+# NyayaAI — Verified-Citation Multi-Agent Indian Legal Assistant
 
-NyayaAI is an evidence-first research platform for Indian case law and statutes. Researchers
-sign in, search judgments with BM25, dense, or hybrid retrieval, compare those engines side by
-side, ask questions that are answered only from cited source passages, keep a private library of
-their own documents, and run reproducible retrieval experiments.
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![Next.js 15](https://img.shields.io/badge/Next.js-15-black.svg)](https://nextjs.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688.svg)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-orange.svg)](https://langchain-ai.github.io/langgraph/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Research use only.** NyayaAI is assistive and is not a substitute for professional legal advice.
+**NyayaAI** is a production-grade, full-stack multi-agent RAG platform for Indian law that answers legal questions and drafts documents with **verified citations**. Every cited section number, constitutional article, and Supreme Court judgment is checked against the indexed corpus and Legal Knowledge Graph; unsupported or fabricated claims are flagged or blocked before reaching the user. NyayaAI is natively aware of India's 2023 criminal law reforms (**BNS, BNSS, BSA** with bidirectional **IPC / CrPC / Indian Evidence Act** mapping), supports **English, Hindi, and Telugu**, exports legal drafts to **DOCX and PDF**, and ships with a complete CI-gated evaluation harness and MLOps observability stack.
 
-## Contents
+> **Mandatory Legal Disclaimer:** NyayaAI is strictly an informational and legal research assistant, **not formal legal advice** and not a substitute for an advocate enrolled with a Bar Council.
 
-- [Architecture](#architecture) · [Prerequisites](#prerequisites) · [Local setup](#local-setup)
-- [Configuration](#configuration) · [Data and indexes](#data-and-indexes) · [AI provider](#ai-provider)
-- [Testing](#testing) · [Deployment](#deploy-to-render) · [Troubleshooting](#troubleshooting)
+---
+
+## Core Features
+
+- **Verified-Citation RAG Engine (`packages/rag`)**:
+  - Curated Indian legal corpus covering **BNS 2023, BNSS 2023, BSA 2023, Constitution of India, Indian Contract Act 1872, IT Act 2000, DPDP Act 2023, Consumer Protection Act 2019**, and landmark **Supreme Court judgments**.
+  - Section-aware chunking preserving `Act`, `Chapter`, `Section`, `amendment_date`, and `jurisdiction` metadata.
+  - Hybrid retrieval (**Okapi BM25 + local dense embeddings** with Reciprocal Rank Fusion `rrf_k=60`) + legal-aware **reranker** + metadata filtering (`jurisdiction`, `act`, `doc_type`, `year_from`, `year_to`) + Redis/LRU caching.
+  - **Signature Citation Verifier**: extracts every section, article, case name (`X v. Y`), and passage marker (`[n]`), checks corpus + KG existence and claim entailment, outputs per-claim status (`verified` / `unsupported` / `not_found`), and renders interactive **citation chips with source popovers** in the UI.
+- **Legal Knowledge Graph & Law Converter (`packages/legal_kg`)**:
+  - Graph of `Act`, `Section`, `Amendment`, `Judgment`, and `CITES` / `SUPERSEDES` / `AMENDS` edges.
+  - Bidirectional **IPC ↔ BNS**, **CrPC ↔ BNSS**, and **Indian Evidence Act ↔ BSA** converter exposed to agents and the `/converter` web page.
+- **Stateful LangGraph Multi-Agent Orchestrator (`packages/agents`)**:
+  - Orchestrator (`planner`) routes to 5 specialist agents: **Client Intake**, **Legal Research**, **Case Strategy**, **Legal Drafting**, and **Compliance & Contract Review**, followed by **Critic** and **Citation Verifier** nodes with a bounded retry loop.
+  - Tools: `statute_lookup`, `case_search`, `law_converter`, `limitation_period_calculator`, `court_fee_estimator`, `template_filler`.
+  - **Document Drafting Studio**: FIR (Section 173 BNSS), Legal Notice, Civil Plaint, Writ Petition (Art. 226/32), and Contract/DPDP Compliance Memo — exported as **DOCX** and **PDF**.
+  - **SSE Live Streaming** showing step-by-step agent traces in the UI.
+- **Multilingual & Voice**: English (`en`), Hindi (`hi`), and Telugu (`te`) script detection & translation, plus optional Whisper voice transcription (`/api/v1/voice/transcribe`).
+- **Security & DPDP Act 2023 Compliance**: Rate limiting, prompt-injection sanitization on retrieved text, automatic PII redaction (Aadhaar, PAN, phone, email) in logs, audit logging, and **DPDP Section 11 (Data Export)** & **Section 12 (Data Erasure)** endpoints.
+- **MLOps, Pipelines & CI-Gated Eval**: Prefect ingestion flow, DVC pipeline (`dvc.yaml`), MLflow embedding & LoRA fine-tuning jobs, Evidently retrieval drift reports, Prometheus `/metrics` + Grafana dashboard, Langfuse tracing, and 127-question golden-set eval harness.
+
+---
 
 ## Architecture
 
-| Part | Stack |
+```mermaid
+flowchart LR
+    Web["apps/web\nNext.js 15"] -->|REST + SSE| API["apps/api\nFastAPI"]
+    API --> LG["packages/agents\nLangGraph 5-Agent Graph\n(Planner→Retriever→Specialist→Critic→Verifier)"]
+    LG --> RAG["packages/rag\nBM25 + Dense + RRF + Reranker\n& Citation Verifier"]
+    LG --> KG["packages/legal_kg\nIPC↔BNS / CrPC↔BNSS / IEA↔BSA"]
+    API --> PG[(Postgres + pgvector)]
+    API --> Redis[(Redis)]
+    Worker["apps/worker\nCelery"] --> Redis
+    Prefect["pipelines/ingestion\nPrefect Flow"] --> PG
+    API --> Prom["Prometheus → Grafana"]
+    API --> LF["Langfuse Traces"]
+```
+
+Full architecture details and ADRs live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/adr/`](docs/adr/).
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
 |---|---|
-| Frontend (`frontend/`) | React 18, TypeScript, Vite, TanStack Query, React Router, Recharts |
-| API (`backend/app/`) | FastAPI, Pydantic v2, SQLAlchemy 2 Core, Alembic, PyJWT |
-| Retrieval | Okapi BM25 (built in), sentence-transformers + FAISS (optional `dense` extra), RRF/weighted fusion |
-| Generation | Ollama locally, or any OpenAI-compatible chat-completions API |
-| Database | SQLite for local development, PostgreSQL in Compose and production |
-| Corpus | AILA 2019 cases and statutes (CC BY 4.0), fetched with checksum verification |
+| **Web App (`apps/web`)** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Lucide Icons |
+| **API (`apps/api`)** | FastAPI, Python 3.11+, Pydantic v2, SQLAlchemy 2 Core, PyJWT, SSE Streaming |
+| **Multi-Agent (`packages/agents`)** | LangGraph, Provider-Agnostic LLM (Groq, Gemini, OpenAI, Anthropic, Ollama, Extractive), `python-docx`, ReportLab |
+| **RAG & KG (`packages/rag`, `packages/legal_kg`)** | Okapi BM25 (`rank-bm25`), Local Dense Embeddings (BGE-M3 / TF-IDF+SVD), RRF, Reranker, Citation Verifier |
+| **Workers & Pipelines** | Celery + Redis, Prefect 3, DVC, MLflow, PEFT/LoRA, Evidently |
+| **Observability & Storage** | PostgreSQL (`pgvector`), Redis, Prometheus, Grafana, Langfuse |
+| **CI/CD & Deploy** | GitHub Actions (`ruff`, `mypy`, `pytest --cov`, eval gate, `tsc`, `next build`, Docker), Docker Compose, Vercel, Render |
 
-Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), design decisions:
-[`docs/DECISIONS.md`](docs/DECISIONS.md), API: [`docs/API.md`](docs/API.md) and `/docs` on a running API.
+---
 
-### Pages
+## Repository Structure
 
-Landing · Sign in / Create account · Dashboard · Search & ask (filters, sorting, pagination,
-streamed grounded answers) · Compare engines · Experiments (create, history, detail, AILA
-benchmark) · Legal corpus browser and judgment viewer · My documents (upload, search, view,
-download, delete) · Profile & security · Administration (health, ingestion, usage, user
-management) · Not found.
-
-## Prerequisites
-
-- Python 3.11 or 3.12
-- Node.js 20+ and npm
-- About 400 MB of disk for the processed corpus; ~2 GB more for the optional dense extra (PyTorch)
-- Optional: [Ollama](https://ollama.com) for local answer generation, Docker for Compose
-
-## Local setup
-
-Commands are shown for PowerShell on Windows; on macOS/Linux use `.venv/bin/` instead of
-`.venv\Scripts\`.
-
-```powershell
-git clone https://github.com/Ruchirachowdary1836/NyayaAI.git
-cd NyayaAI
-py -3.11 -m venv .venv
-.venv\Scripts\python -m pip install -e ".[dev]"          # add ,dense for dense/hybrid retrieval
-npm --prefix frontend ci
-Copy-Item .env.example .env
+```text
+NyayaAI/
+├── apps/
+│   ├── web/              # Next.js 15 landing page + Chat, Law Converter, Drafting Studio, Matters, MLOps Admin
+│   ├── api/              # FastAPI REST + SSE server, auth, Prometheus /metrics, Langfuse, DPDP endpoints
+│   └── worker/           # Celery async ingestion, embedding, and drafting workers
+├── packages/
+│   ├── agents/           # LangGraph multi-agent graph, 5 specialist roles, tools, DOCX/PDF drafting, multilingual
+│   ├── rag/              # Indian legal corpus, section-aware chunker, hybrid retriever, reranker, citation verifier
+│   └── legal_kg/         # Statute/Judgment KG + bidirectional IPC↔BNS, CrPC↔BNSS, IEA↔BSA mappings
+├── pipelines/
+│   ├── ingestion/        # Prefect flow: fetch -> parse/OCR -> clean -> dedup -> validate -> chunk -> embed
+│   ├── training/         # Embedding fine-tuning & LoRA SFT jobs tracked in MLflow
+│   └── evaluation/       # 127-item golden_set.jsonl + CI-gated ablation harness -> docs/eval_report.md
+├── infra/
+│   ├── docker/           # api.Dockerfile, worker.Dockerfile, web.Dockerfile
+│   ├── prometheus/       # Prometheus scrape config
+│   ├── grafana/          # Provisioned datasource & NyayaAI MLOps dashboard JSON
+│   └── evidently/        # Retrieval score drift report generator
+├── docs/                 # ARCHITECTURE.md, eval_report.md, adr/0001..0004
+├── tests/                # Unit & integration tests (>= 70% coverage on packages/rag & packages/agents)
+├── docker-compose.yml    # Full 10-service local stack
+├── dvc.yaml              # Reproducible DVC data/model/eval pipeline
+├── render.yaml           # Render deployment Blueprint (api + worker + postgres)
+├── vercel.json           # Vercel deployment config (apps/web)
+└── .env.example          # Environment variables template
 ```
 
-Edit `.env`: set `JWT_SECRET_KEY` (any long random string), and optionally
-`INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` (≥ 12 characters) to create an administrator
-on first start.
+---
 
-Fetch and index the corpus (downloads the AILA archive from Zenodo, verifies its checksum, and writes
-`data/processed/`):
+## Quickstart
 
-```powershell
-.venv\Scripts\python scripts\fetch_aila_corpus.py --output data\raw\aila_corpus.jsonl --evaluation-output-dir data\processed\aila_evaluation
-.venv\Scripts\python -m backend.app.services.ingestion.cli --config configs\render-data.yaml
-.venv\Scripts\python -m evaluation.seed_aila_benchmark
-```
+### Option 1: Docker Compose (Full 10-Service Stack)
 
-Start the API (migrations run automatically on startup):
-
-```powershell
-.venv\Scripts\python -m uvicorn backend.app.main:app --reload --port 8000
-```
-
-Start the web app in a second terminal. If the API is not on port 8000, create
-`frontend/.env.local` containing `VITE_API_BASE_URL=http://127.0.0.1:<port>`.
-
-```powershell
-npm --prefix frontend run dev
-```
-
-Open http://localhost:5173, create an account, and start searching. The API reference is at
-http://localhost:8000/docs.
-
-With `make` available, `make setup`, `make fetch-data`, `make ingest`, `make api`, and `make web`
-do the same.
-
-### Docker Compose
-
-```powershell
+```bash
+cp .env.example .env
 docker compose up --build
 ```
 
-This starts PostgreSQL, the API (corpus baked into the image), the Vite dev server, and Ollama.
-Pull a model once with `docker compose exec ollama ollama pull llama3.1:8b`. Build with dense
-support via `$env:BACKEND_EXTRAS="dense"; docker compose up --build`.
+Services started:
+- **Web App**: http://localhost:3000 (Landing page, `/chat`, `/converter`, `/drafting`, `/matters`, `/admin`)
+- **FastAPI Docs (Swagger)**: http://localhost:8000/docs
+- **Prometheus**: http://localhost:9090 · **Grafana**: http://localhost:3002 (`admin` / `nyayaai-grafana`)
+- **MLflow**: http://localhost:5000 · **Langfuse**: http://localhost:3001 · **Prefect**: http://localhost:4200
+- **PostgreSQL (pgvector)**: `localhost:5432` · **Redis**: `localhost:6379`
 
-## Configuration
+### Option 2: Local Development (No Docker Required)
 
-All settings are environment variables (or `.env`); see [`.env.example`](.env.example) for the
-full list with comments.
+```bash
+# 1. Python 3.11 virtual environment
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev]"
 
-| Variable | Purpose | Default |
+# 2. Run ingestion & start FastAPI server
+python -m pipelines.ingestion.flow
+uvicorn apps.api.main:app --reload --port 8000
+
+# 3. Start Next.js 15 web app (in a second terminal)
+cd apps/web && npm install && npm run dev
+```
+
+---
+
+## Running Pipelines, Evaluation & Tests
+
+```bash
+# Ingestion pipeline (writes data/processed/legal_chunks.jsonl & corpus_manifest.json)
+python -m pipelines.ingestion.flow
+
+# CI-gated evaluation harness (generates docs/eval_report.md & latest_metrics.json)
+python -m pipelines.evaluation.run_eval --ci-gate
+
+# Embedding fine-tuning & LoRA SFT dry-run (add --full on GPU/Colab for PEFT training)
+python -m pipelines.training.train_embeddings
+python -m pipelines.training.train_lora
+
+# Drift report
+python -m infra.evidently.drift_report
+
+# Full test suite with >= 70% coverage gate on packages/rag & packages/agents
+pytest tests/ --cov=packages/rag --cov=packages/agents --cov=packages/legal_kg --cov-fail-under=70
+```
+
+Or simply use `make ingest`, `make eval`, `make train`, `make test`, `make lint`, `make typecheck`.
+
+---
+
+## Evaluation Results (Measured)
+
+Measured automatically by `python -m pipelines.evaluation.run_eval --ci-gate` across **127 golden Indian-law Q/A items** (`pipelines/evaluation/golden_set.jsonl`, marked `pending_lawyer_review`). Full auto-generated report: [`docs/eval_report.md`](docs/eval_report.md).
+
+| System Configuration | Recall@5 | MRR | Faithfulness | Citation Accuracy | Hallucination Rate | Latency p50 (ms) | Latency p95 (ms) | Cost / Query (USD) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Base LLM (No RAG)** | 0.0% | 0.000 | 0.0% | 11.4% | 100.0% | 0.09 | 0.13 | $0.0000 |
+| **RAG (BM25 Only)** | 100.0% | 0.996 | 93.0% | 98.2% | 4.9% | 5.62 | 7.54 | $0.0000 |
+| **RAG + Hybrid + Reranker** | 100.0% | 0.995 | 93.8% | 98.1% | 4.6% | 6.94 | 8.97 | $0.0000 |
+| **RAG + Reranker + Verifier (NyayaAI v2)** | **100.0%** | **0.995** | **93.8%** | **98.1%** | **0.0%** | **1.56** | **3.00** | **$0.0000** |
+
+---
+
+## Environment Variables
+
+See [`.env.example`](.env.example) for the complete annotated list. Key variables:
+
+| Variable | Description | Default |
 |---|---|---|
-| `APP_ENV` | `production` enables startup safety checks | `development` |
-| `DATABASE_URL` | SQLAlchemy URL; `postgres://` URLs are accepted | `sqlite:///data/processed/nyayaai.db` |
-| `JWT_SECRET_KEY` | Token signing key (≥ 32 chars in production) | insecure placeholder |
-| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Session length | `60` |
-| `INITIAL_ADMIN_USERNAME` / `_PASSWORD` | Bootstrap administrator | empty |
-| `CORS_ORIGINS` | JSON list of allowed web origins | local Vite origins |
-| `ENABLED_RETRIEVERS` | JSON list from `bm25`, `dense`, `hybrid` | `["bm25"]` |
-| `EMBEDDING_PROVIDER` | `local` (sentence-transformers in-process) or `openai` (OpenAI-compatible `/embeddings` API, vectors stored in the database) | `local` |
-| `EMBEDDING_MODEL` | Embedding model for dense retrieval | `BAAI/bge-m3` (use `sentence-transformers/all-MiniLM-L6-v2` on modest hardware, or `gemini-embedding-001` with the API provider) |
-| `EMBEDDING_API_BASE_URL`, `EMBEDDING_API_KEY` | Embeddings API; empty values reuse `GENERATOR_API_BASE_URL` / `GENERATOR_API_KEY` | empty |
-| `EMBEDDING_DIMENSIONS`, `EMBEDDING_BATCH_SIZE`, `EMBEDDING_REQUESTS_PER_MINUTE` | Optional vector truncation (Matryoshka models only), batch size, build throttle | unset, `50`, `60` |
-| `HYBRID_METHOD`, `HYBRID_ALPHA`, `HYBRID_RRF_K` | Fusion strategy | `rrf`, `0.7`, `60` |
-| `GENERATOR_PROVIDER` | `ollama` or `openai` | `ollama` |
-| `GENERATOR_MODEL`, `GENERATOR_API_KEY`, `GENERATOR_API_BASE_URL`, `OLLAMA_BASE_URL` | Provider settings (server-side only) | see `.env.example` |
-| `GENERATOR_TIMEOUT_SECONDS`, `QA_PASSAGE_CHARS` | Generation timeout, prompt passage window | `120`, `1200` |
-| `RATE_LIMIT_PER_MINUTE`, `AUTH_RATE_LIMIT_PER_MINUTE`, `QA_RATE_LIMIT_PER_MINUTE` | Limits | `120`, `10`, `10` |
-| `UPLOAD_MAX_BYTES`, `UPLOAD_MAX_DOCUMENTS_PER_USER`, `EXPERIMENT_MAX_QUERIES` | Quotas | 5 MB, `200`, `25` |
-| `VITE_API_BASE_URL` | API origin compiled into the frontend | `http://localhost:8000` |
+| `LLM_PROVIDER` | `groq`, `gemini`, `openai`, `anthropic`, `ollama`, or `extractive` | `groq` |
+| `LLM_API_KEY` | API key for selected provider (optional; falls back to grounded extractive synthesis if unset) | empty |
+| `DATABASE_URL` | PostgreSQL or SQLite connection URL | `sqlite:///data/processed/nyayaai_v2.db` |
+| `REDIS_URL` | Redis URL for Celery & retrieval cache (falls back to in-memory LRU if unset) | empty |
+| `JWT_SECRET_KEY` | Signing secret for JWT authentication | dev placeholder |
+| `DPDP_RETENTION_DAYS` | Data retention window under DPDP Act 2023 | `90` |
+| `NEXT_PUBLIC_API_BASE_URL` | FastAPI origin consumed by `apps/web` | `http://localhost:8000` |
 
-## Database migrations
+---
 
-Migrations live in `backend/app/db/migrations` and run automatically at API startup. To run them
-manually (for example before a deploy), with `DATABASE_URL` set:
+## Deployment
 
-```powershell
-.venv\Scripts\alembic upgrade head
-.venv\Scripts\alembic current
-```
+- **Web (`apps/web`) -> Vercel**: Connect this repo in Vercel; [`vercel.json`](vercel.json) configures `rootDirectory: "apps/web"`. Set `NEXT_PUBLIC_API_BASE_URL` to your Render API URL.
+- **API & Worker (`apps/api`, `apps/worker`) -> Render**: Deploy directly via [`render.yaml`](render.yaml) Blueprint (free-tier web service + managed Postgres).
 
-The baseline revision adopts databases created by earlier NyayaAI versions without changing data.
-Downgrading below the baseline is refused because it would delete user data.
+---
 
-## Data and indexes
+## Limitations & Responsible AI
 
-- **Ingestion** (`backend/app/services/ingestion`) loads JSON/JSONL/CSV, removes duplicate IDs and
-  exact/near-duplicate texts, extracts judgment date and case number from each judgment's header,
-  adds a SHA-256 checksum, chunks on paragraph boundaries, and writes `documents.jsonl`,
-  `chunks.jsonl`, `corpus_statistics.json`, and `ingestion_report.json` (skipped/removed counts).
-  Re-running it produces identical output. See [`data/README.md`](data/README.md) for accepted
-  fields and [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) for licensing.
-- **BM25** is rebuilt in memory from `chunks.jsonl` at startup (a few seconds).
-- **Dense embeddings** are cached in `INDEX_DIR` under a key derived from the model and every chunk,
-  and reused until either changes. Precompute them with
-  `.venv\Scripts\python scripts\build_dense_index.py` (CPU: roughly an hour for the full corpus
-  with MiniLM); otherwise they are built on the first dense/hybrid request.
-- Only add datasets you are licensed to use and redistribute.
+- **Not Legal Advice**: All responses and drafts are informational research aids and must be reviewed by a qualified Indian advocate prior to court filing or reliance.
+- **Corpus Scope**: The built-in corpus covers core sections of BNS/BNSS/BSA 2023, Constitution, ICA, IT Act, DPDP Act, CPA 2019, and landmark SC judgments; state-specific amendments and local court rules require verification against official gazettes.
+- **Golden Set Review**: Items in `pipelines/evaluation/golden_set.jsonl` are flagged `pending_lawyer_review` for ongoing domain-expert audit.
 
-## AI provider
+---
 
-- **Local (Ollama):** install Ollama, `ollama pull llama3.1:8b` (or a smaller model such as
-  `qwen2.5:3b`), and set `GENERATOR_PROVIDER=ollama`, `GENERATOR_MODEL=<model>`. CPU-only machines
-  may need `GENERATOR_TIMEOUT_SECONDS=300`.
-- **Hosted (OpenAI-compatible):** set `GENERATOR_PROVIDER=openai`, `GENERATOR_API_KEY`,
-  `GENERATOR_MODEL`, and `GENERATOR_API_BASE_URL`.
+## Roadmap
 
-Without a working provider, questions return an explicit configuration or provider error;
-search, comparison, documents, and experiments keep working. Answers whose citations are invalid
-or missing are withheld rather than shown.
+- Expand statutory corpus to full bare acts (CPC, Companies Act 2013, IBC 2016, RERA, POSH Act) via scheduled Prefect ingestion.
+- Add Neo4j optional backend for multi-hop High Court precedent citation graphs.
+- Fine-tune open-weights Indian legal cross-encoder reranker on lawyer-reviewed feedback promotions.
 
-## Testing
+---
 
-```powershell
-.venv\Scripts\python -m pytest -q                       # backend + evaluation (SQLite)
-.venv\Scripts\python -m ruff check backend/app backend/tests evaluation scripts
-.venv\Scripts\python -m ruff format --check backend/app backend/tests evaluation scripts
-npm --prefix frontend test                              # Vitest + Testing Library
-npm --prefix frontend run build                         # type-check + production build
-```
+## License & Credits
 
-PostgreSQL repository tests run when `NYAYAAI_TEST_POSTGRES_URL` points to a disposable database
-(CI provides one); never point it at real data. Tests use temporary databases and files only.
-
-## Deploy to Render
-
-[`render.yaml`](render.yaml) is a Render Blueprint: **New + → Blueprint**, connect the repository,
-and deploy. It creates:
-
-- `nyayaai-api` — Docker web service. The image fetches, verifies, and indexes the AILA corpus at
-  build time, so the index never depends on Render's ephemeral disk. It binds to `$PORT`, runs
-  migrations on startup, and uses `/health` as its health check.
-- `nyayaai-web` — static site with SPA rewrites (nested routes survive refresh).
-- `nyayaai-db` — managed PostgreSQL for users, uploads, experiments, and usage.
-
-When prompted, set `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD`, and set
-`GENERATOR_API_KEY` on `nyayaai-api` to a Google Gemini API key. The Blueprint uses it for both
-answers (`gemini-2.0-flash`) and dense embeddings (`gemini-embedding-001`, 768 dimensions).
-`JWT_SECRET_KEY` is generated automatically. Two values must match your actual service URLs: `CORS_ORIGINS` on the API (the web
-origin) and `VITE_API_BASE_URL` on the static site (the API origin, which requires a rebuild when
-changed).
-
-**Dense and hybrid on the free plan.** With `EMBEDDING_PROVIDER=openai` the instance runs no
-PyTorch: after startup a background job embeds the 24,178 passages through the embeddings API in
-batches of 50 (throttled to `EMBEDDING_REQUESTS_PER_MINUTE`) and stores each batch in PostgreSQL.
-While it runs, `/ready` and the dashboard show "Building index · n%", and dense/hybrid requests
-return an explicit "still being built" message while BM25 keeps working. Progress survives sleeps,
-restarts, and redeploys; once complete, later starts load the stored vectors (about 37 MB) without
-calling the API. Rate-limit or quota errors are retried every five minutes; bad credentials or an
-unknown model stop the build and are shown in the admin page. Measured locally, the API uses about
-285 MB with the corpus, BM25, and the dense matrix loaded.
-
-The free plans have other limits: the API sleeps when idle (the web app retries through cold
-starts), and free PostgreSQL instances expire — choose paid plans for durable production data.
-With `EMBEDDING_PROVIDER=local` (sentence-transformers) the instance needs the `dense` build extra
-and well over 512 MB.
-
-## Troubleshooting
-
-| Symptom | Cause / fix |
-|---|---|
-| Web app shows "Could not reach the NyayaAI API" | `VITE_API_BASE_URL` is wrong or the API is down; check `/health`. |
-| Browser console shows CORS errors | Add the exact web origin to `CORS_ORIGINS` and restart the API. |
-| API returns 503 "initializing" | Startup is still loading the corpus; `/ready` shows progress. |
-| `/ready` reports `failed` | Read the API logs. In production, unsafe settings (default JWT secret, SQLite, wildcard CORS) or a missing corpus stop startup. |
-| Search says no documents are indexed | Run the fetch and ingestion commands; check `DATA_CHUNKS_PATH`. |
-| Dense/hybrid "unavailable" | Install `.[dense]`, ensure the model can download, and add the engine to `ENABLED_RETRIEVERS`. |
-| Answers fail with a timeout | Increase `GENERATOR_TIMEOUT_SECONDS` or use a faster model/provider. |
-| Answers are withheld | The model cited nothing or a non-existent passage; review the listed passages or use a stronger model. |
-| Admin account missing | `INITIAL_ADMIN_PASSWORD` must be ≥ 12 characters; the account is only created if the username is new. |
-
-## Known limitations
-
-See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md): the corpus is a research snapshot, filters act
-on a ranked candidate pool, rate limits are per process, citation audits check structure rather
-than meaning, and OCR is not performed on scanned PDFs.
-
-## Licence and attribution
-
-Code: see [`LICENSE`](LICENSE). Corpus: AILA 2019 Precedent & Statute Retrieval Task by Paheli
-Bhattacharya, Kripabandhu Ghosh, Saptarshi Ghosh, Arindam Pal, Parth Mehta, Arnab Bhattacharya,
-and Prasenjit Majumder ([CC BY 4.0](https://doi.org/10.5281/zenodo.4063986)).
+- **License**: MIT License — see [`LICENSE`](LICENSE).
+- **Credits**: Preserves attribution to the original NyayaAI contributors and the **AILA 2019 Precedent & Statute Retrieval Task** dataset by Paheli Bhattacharya, Kripabandhu Ghosh, Saptarshi Ghosh, Arindam Pal, Parth Mehta, Arnab Bhattacharya, and Prasenjit Majumder ([CC BY 4.0](https://doi.org/10.5281/zenodo.4063986)).
