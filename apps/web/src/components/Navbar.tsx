@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Scale, Moon, Sun, ShieldAlert } from "lucide-react";
+import { motion } from "framer-motion";
+import { Moon, Sun, ShieldAlert } from "lucide-react";
+import { AnimatedScalesLogo } from "@/components/LegalUI";
 
 const NAV_LINKS = [
-  { href: "/", label: "Home" },
-  { href: "/chat", label: "Legal Assistant" },
+  { href: "/", label: "Chambers" },
+  { href: "/chat", label: "Legal Counsel" },
   { href: "/converter", label: "Law Converter" },
   { href: "/drafting", label: "Drafting Studio" },
-  { href: "/matters", label: "Saved Matters" },
-  { href: "/admin", label: "MLOps Admin" },
+  { href: "/matters", label: "Matters Vault" },
+  { href: "/admin", label: "MLOps" },
 ];
 
 export function Navbar() {
@@ -33,50 +35,71 @@ export function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-950/90 backdrop-blur">
-      <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900/60 px-4 py-1.5 text-center text-xs text-amber-900 dark:text-amber-200 flex items-center justify-center gap-2">
-        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+    <header className="sticky top-0 z-50 border-b border-gold-500/20 bg-[#fbf8f1]/85 dark:bg-[#06080e]/85 backdrop-blur-xl">
+      {/* Subtle gold disclaimer ribbon */}
+      <div className="bg-gradient-to-r from-gold-900/10 via-gold-500/15 to-gold-900/10 dark:from-gold-950/60 dark:via-gold-900/30 dark:to-gold-950/60 border-b border-gold-500/20 px-4 py-1.5 text-center text-[11px] text-gold-900 dark:text-gold-200/90 flex items-center justify-center gap-2 tracking-wide">
+        <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-gold-500" />
         <span>
-          <strong>Informational Only — Not Legal Advice.</strong> NyayaAI verifies citations against Indian statutory &amp; case corpora; always consult a qualified advocate.
+          <strong className="font-semibold">Informational Research Only — Not Formal Legal Advice.</strong>{" "}
+          Every statute &amp; judgment citation is verified against NyayaAI&apos;s Indian law corpus.
         </span>
       </div>
+
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        <Link href="/" className="flex items-center gap-2.5 font-bold text-lg tracking-tight">
-          <span className="p-1.5 rounded-lg bg-amber-600 text-white">
-            <Scale className="h-5 w-5" />
-          </span>
-          <span>NyayaAI</span>
-          <span className="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-            BNS 2023 Ready
-          </span>
+        <Link href="/" className="flex items-center gap-2.5 group">
+          <div className="p-1 rounded-xl bg-gradient-to-br from-gold-500/20 to-gold-700/10 border border-gold-500/35 shadow-inner">
+            <AnimatedScalesLogo size={30} />
+          </div>
+          <div className="leading-none">
+            <span className="font-serif font-bold text-2xl tracking-tight text-slate-900 dark:text-[#f8f4ea]">
+              Nyaya<span className="text-gold-gradient">AI</span>
+            </span>
+            <span className="block text-[9px] uppercase tracking-[0.26em] text-gold-600 dark:text-gold-400/80 font-semibold mt-0.5">
+              Indian Jurisprudence
+            </span>
+          </div>
         </Link>
 
-        <nav className="flex items-center gap-1 overflow-x-auto">
+        {/* Animated sliding-pill navigation */}
+        <nav className="flex items-center gap-1 overflow-x-auto py-1">
           {NAV_LINKS.map((item) => {
             const active = pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`px-3 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
+                className={`relative px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
                   active
-                    ? "bg-amber-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    ? "text-[#0b0d12] font-semibold"
+                    : "text-slate-600 dark:text-slate-300 hover:text-gold-600 dark:hover:text-gold-300"
                 }`}
               >
-                {item.label}
+                {active && (
+                  <motion.span
+                    layoutId="nav-active-pill"
+                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-lg bg-gradient-to-r from-[#d49b2a] via-[#f0cd76] to-[#c4871d] shadow-[0_4px_18px_-4px_rgba(223,170,56,0.65)]"
+                  />
+                )}
+                <span className="relative z-10">{item.label}</span>
               </Link>
             );
           })}
         </nav>
 
-        <button
+        <motion.button
+          whileHover={{ scale: 1.08, rotate: 12 }}
+          whileTap={{ scale: 0.92 }}
           onClick={toggleTheme}
           aria-label="Toggle dark or light mode"
-          className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="p-2.5 rounded-xl judicial-glass hover:border-gold-400/60 transition"
         >
-          {dark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-700" />}
-        </button>
+          {dark ? (
+            <Sun className="h-4 w-4 text-gold-300" />
+          ) : (
+            <Moon className="h-4 w-4 text-gold-700" />
+          )}
+        </motion.button>
       </div>
     </header>
   );

@@ -1,8 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { motion } from "framer-motion";
 import { FileText, Download, Sparkles } from "lucide-react";
 import { API_BASE, apiFetch, authHeaders } from "@/lib/api";
+import {
+  AuraBackground,
+  GoldButton,
+  JudicialCard,
+  ObsidianButton,
+} from "@/components/LegalUI";
 
 const TEMPLATES = [
   { id: "fir", label: "FIR Draft (Section 173 BNSS)" },
@@ -17,11 +24,15 @@ export default function DraftingStudioPage() {
   const [complainant, setComplainant] = useState("Ramesh Kumar");
   const [respondent, setRespondent] = useState("XYZ FinTech Pvt. Ltd.");
   const [jurisdiction, setJurisdiction] = useState("Cyber Crime Police Station, Hyderabad");
-  const [sections, setSections] = useState("Section 318(4) BNS, 2023; Section 66D IT Act, 2000; Section 173 BNSS, 2023");
+  const [sections, setSections] = useState(
+    "Section 318(4) BNS, 2023; Section 66D IT Act, 2000; Section 173 BNSS, 2023"
+  );
   const [facts, setFacts] = useState(
     "On 12 October 2025, the Respondent fraudulently induced the Informant via a spoofed UPI link to transfer Rs. 1,25,000."
   );
-  const [relief, setRelief] = useState("Register FIR under Section 173 BNSS, freeze recipient bank accounts, and investigate.");
+  const [relief, setRelief] = useState(
+    "Register FIR under Section 173 BNSS, freeze recipient bank accounts, and initiate investigation."
+  );
 
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -71,23 +82,31 @@ export default function DraftingStudioPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-      <h1 className="text-2xl font-bold flex items-center gap-2">
-        <FileText className="h-5 w-5 text-amber-500" /> Document Drafting Studio
-      </h1>
-      <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-        Generate BNS/BNSS/DPDP-aware Indian legal drafts, edit inline, and export directly to DOCX or PDF.
-      </p>
+    <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-10">
+      <AuraBackground />
 
-      <div className="mt-6 grid lg:grid-cols-2 gap-6">
-        {/* Form */}
-        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 space-y-4">
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
+        <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-600 dark:text-gold-400">
+          <FileText className="h-3.5 w-3.5" /> Chambers Drafting Desk
+        </div>
+        <h1 className="font-serif text-3xl sm:text-5xl font-bold mt-1">
+          Document Drafting <span className="text-gold-gradient">Studio</span>
+        </h1>
+        <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
+          Draft court-structured Indian pleadings &amp; compliance memos, refine inline, and export directly to DOCX or PDF.
+        </p>
+      </motion.div>
+
+      <div className="mt-8 grid lg:grid-cols-2 gap-6">
+        <JudicialCard hoverLift={false} className="p-6 space-y-4">
           <div>
-            <label className="block text-xs font-semibold mb-1">Document Template</label>
+            <label className="block text-[11px] uppercase tracking-wider font-semibold text-gold-600 dark:text-gold-400 mb-1.5">
+              Legal Instrument Template
+            </label>
             <select
               value={templateType}
               onChange={(e) => setTemplateType(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/90 dark:bg-[#0b0f19] text-sm focus:outline-none focus:border-gold-400"
             >
               {TEMPLATES.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -99,107 +118,107 @@ export default function DraftingStudioPage() {
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1">Complainant / Petitioner</label>
+              <label className="block text-[11px] uppercase tracking-wider font-semibold text-slate-500 mb-1">
+                Complainant / Petitioner
+              </label>
               <input
                 value={complainant}
                 onChange={(e) => setComplainant(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/80 dark:bg-[#080b13] text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Accused / Respondent</label>
+              <label className="block text-[11px] uppercase tracking-wider font-semibold text-slate-500 mb-1">
+                Accused / Respondent
+              </label>
               <input
                 value={respondent}
                 onChange={(e) => setRespondent(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/80 dark:bg-[#080b13] text-sm"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold mb-1">Court / Police Station / Jurisdiction</label>
+            <label className="block text-[11px] uppercase tracking-wider font-semibold text-slate-500 mb-1">
+              Court / Police Station / Jurisdiction
+            </label>
             <input
               value={jurisdiction}
               onChange={(e) => setJurisdiction(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/80 dark:bg-[#080b13] text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold mb-1">Applicable Statutory Sections</label>
+            <label className="block text-[11px] uppercase tracking-wider font-semibold text-slate-500 mb-1">
+              Applicable Statutory Provisions
+            </label>
             <input
               value={sections}
               onChange={(e) => setSections(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/80 dark:bg-[#080b13] text-sm font-mono text-xs"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold mb-1">Facts Summary</label>
+            <label className="block text-[11px] uppercase tracking-wider font-semibold text-slate-500 mb-1">
+              Chronological Facts
+            </label>
             <textarea
               rows={3}
               value={facts}
               onChange={(e) => setFacts(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/80 dark:bg-[#080b13] text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold mb-1">Prayer / Relief Sought</label>
+            <label className="block text-[11px] uppercase tracking-wider font-semibold text-slate-500 mb-1">
+              Prayer / Relief Sought
+            </label>
             <textarea
               rows={2}
               value={relief}
               onChange={(e) => setRelief(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl judicial-glass bg-white/80 dark:bg-[#080b13] text-sm"
             />
           </div>
 
-          <button
-            onClick={generateDraft}
-            disabled={loading}
-            className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2"
-          >
-            <Sparkles className="h-4 w-4" /> {loading ? "Generating..." : "Generate Legal Draft"}
-          </button>
+          <GoldButton onClick={generateDraft} disabled={loading} size="lg" className="w-full">
+            <Sparkles className="h-4 w-4" /> {loading ? "Drafting Pleading..." : "Generate Legal Draft"}
+          </GoldButton>
 
           {error && <p className="text-xs text-rose-500">{error}</p>}
-        </div>
+        </JudicialCard>
 
-        {/* Live Editor & Export */}
-        <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        {/* Live Parchment / Chambers Editor */}
+        <JudicialCard hoverLift={false} className="p-6 flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Draft title..."
-              className="flex-1 font-semibold text-sm px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-transparent"
+              placeholder="Document heading..."
+              className="flex-1 font-serif font-bold text-base px-3 py-2 rounded-xl judicial-glass bg-transparent"
             />
             <div className="flex gap-2">
-              <button
-                onClick={() => exportFile("docx")}
-                disabled={!content}
-                className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40"
-              >
-                <Download className="h-3.5 w-3.5" /> DOCX
-              </button>
-              <button
-                onClick={() => exportFile("pdf")}
-                disabled={!content}
-                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40"
-              >
+              <ObsidianButton onClick={() => exportFile("docx")} disabled={!content} size="sm">
+                <Download className="h-3.5 w-3.5 text-gold-500" /> DOCX
+              </ObsidianButton>
+              <GoldButton onClick={() => exportFile("pdf")} disabled={!content} size="sm">
                 <Download className="h-3.5 w-3.5" /> PDF
-              </button>
+              </GoldButton>
             </div>
           </div>
 
           <textarea
-            rows={20}
+            rows={22}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="Click 'Generate Legal Draft' to populate the editor, then customize and export as DOCX or PDF..."
-            className="flex-1 w-full p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-xs leading-relaxed"
+            placeholder="Click 'Generate Legal Draft' to compose a structured pleading, edit directly, and export as DOCX or PDF..."
+            className="flex-1 w-full p-5 rounded-xl bg-[#fdfbf6] dark:bg-[#070a12] border border-gold-500/25 font-mono text-xs leading-relaxed text-slate-800 dark:text-slate-100 focus:outline-none focus:border-gold-400"
           />
-        </div>
+        </JudicialCard>
       </div>
     </div>
   );
