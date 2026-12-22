@@ -15,6 +15,7 @@ from typing import Any
 
 from packages.legal_kg.graph import LegalKnowledgeGraph, get_default_kg
 from packages.legal_kg.mappings import normalize_act
+from packages.legal_kg.precedents import PRECEDENT_AUTHORITIES
 from packages.rag.chunker import LegalChunk
 from packages.rag.retriever import RetrievedPassage, tokenize
 
@@ -27,11 +28,37 @@ _ACT_SECTION_RE = re.compile(
     r"(?i)\b(BNS|BNSS|BSA|IPC|CrPC|IEA|ICA|IT Act|DPDP Act|CPA)\s*(?:section|sec\.?|s\.)?\s*(\d+[A-Za-z]?(?:\(\d+\))?)\b"
 )
 _ARTICLE_RE = re.compile(r"(?i)\bArticle\s+(\d+[A-Za-z]?(?:\(\d+\))?)\b")
-_CASE_RE = re.compile(
-    r"\b([A-Z][A-Za-z.&'\s]{2,45}\s+v\.?\s+[A-Z][A-Za-z.&'\s]{2,45})\b"
+# A party name is a run of capitalised words, optionally joined by "of", "for" or "&". "and" is
+# left out so that "A v. B and C v. D" is read as two cases.
+_PARTY_WORD = r"(?:M/s\.?|[A-Z][A-Za-z.&'’-]*|\([A-Z][A-Za-z]*\.?\))"
+_PARTY = rf"{_PARTY_WORD}(?:\s+(?:(?:of|for|&)\s+)?{_PARTY_WORD}){{0,9}}"
+_CASE_RE = re.compile(rf"(?<![A-Za-z])({_PARTY})\s+[vV]s?\.?\s+({_PARTY})")
+# Words that introduce a citation and are not part of the first party's name
+_CASE_SIGNAL_RE = re.compile(
+    r"^(?:(?:Under|See|Also|In|Per|Citing|Following|Relying|On|And|But|The|As|Cf\.?|Refer|To|"
+    r"Applying|Distinguishing)\s+)+"
 )
 _PASSAGE_MARKER_RE = re.compile(r"\[(\d+)\]")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\[])")
+# Full stops that do not end a sentence: "v.", titles, and initials such as "K.S."
+_ABBREVIATION_END_RE = re.compile(
+    r"(?:\b(?:vs?|Nos?|Dr|Mr|Mrs|Ms|Smt|Sec|Art|Supp)|(?<![A-Za-z])[A-Z])\.$"
+)
+
+_PARTY_ALIASES = {
+    "govt": "government",
+    "state": "government",
+    "up": "uttar pradesh",
+    "mp": "madhya pradesh",
+    "hp": "himachal pradesh",
+    "ap": "andhra pradesh",
+    "wb": "west bengal",
+    "uoi": "union india",
+    "cbi": "central bureau investigation",
+}
+_PARTY_NOISE = frozenset({"of", "the", "and", "for", "justice", "retd", "smt", "shri", "dr", "mr", "ms"})
+_PUBLIC_PARTY = frozenset({"government", "union", "bureau"})
+_COMMON_NAMES = frozenset({"kumar", "singh", "lal", "devi", "sharma"})
 
 _STOPWORDS = frozenset(
     {
@@ -120,6 +147,52 @@ def _norm_short_act(raw_act: str) -> str:
     return normalize_act(raw_act)
 
 
+def split_sentences(text: str) -> list[str]:
+    """Split text into sentences without breaking at "v." in case names or at initials."""
+    sentences: list[str] = []
+    for part in _SENTENCE_SPLIT_RE.split(text.strip()):
+        if sentences and _ABBREVIATION_END_RE.search(sentences[-1]):
+            sentences[-1] = f"{sentences[-1]} {part}"
+        elif part.strip():
+            sentences.append(part.strip())
+    return sentences
+
+
+def _party_tokens(party: str) -> list[str]:
+    """Normalise a party name; "D.K. Basu", "D. K. Basu" and "DK Basu" give the same tokens."""
+    joined = re.sub(r"\b([A-Z])\.\s*(?=[A-Z]\b)", r"\1", party).lower()
+    tokens: list[str] = []
+    for word in re.findall(r"[a-z]+", joined.replace("'", "").replace("’", "")):
+        if word not in _PARTY_NOISE:
+            tokens.extend(_PARTY_ALIASES.get(word, word).split())
+    return tokens
+
+
+def _party_matches(cited: list[str], known: list[str], *, first: bool) -> bool:
+    """True if the cited party is the known party, or a shortened form of it."""
+    if not cited or not known:
+        return False
+    # Tolerate stray capitalised words on the outer side, e.g. "HIGH COURT OF DELHI Arnesh Kumar"
+    inner = cited[-len(known) :] if first else cited[: len(known)]
+    return set(cited) <= set(known) or inner == known
+
+
+def case_names_match(cited: str, known: str) -> bool:
+    """Compare two "X v. Y" names. Both parties must agree, not just some shared words."""
+    cited_m, known_m = _CASE_RE.search(cited), _CASE_RE.search(known)
+    if cited_m is None or known_m is None:
+        return False
+    distinctive = False
+    for side in (1, 2):
+        c, k = _party_tokens(cited_m.group(side)), _party_tokens(known_m.group(side))
+        if not _party_matches(c, k, first=side == 1):
+            return False
+        if not _PUBLIC_PARTY & set(k) and (set(c) & set(k)) - _COMMON_NAMES:
+            distinctive = True
+    # "Kumar v. State of Bihar" is too vague to count as a match
+    return distinctive
+
+
 def extract_citations(text: str) -> list[ExtractedCitation]:
     """Extract all statute sections, constitutional articles, case names, and [n] markers."""
     found: list[ExtractedCitation] = []
@@ -147,7 +220,11 @@ def extract_citations(text: str) -> list[ExtractedCitation]:
             found.append(ExtractedCitation(raw=m.group(0), kind="article", act="Constitution", identifier=art))
 
     for m in _CASE_RE.finditer(text):
-        case_name = re.sub(r"\s+", " ", m.group(1)).strip(" ,.;:")
+        first = _CASE_SIGNAL_RE.sub("", re.sub(r"\s+", " ", m.group(1)))
+        second = re.sub(r"\s+", " ", m.group(2)).strip(" ,.;:")
+        if not first:
+            continue
+        case_name = f"{first} v. {second}"
         key = ("case", "JUDGMENT", case_name.lower())
         if key not in seen:
             seen.add(key)
@@ -181,6 +258,17 @@ class CitationVerifier:
         # Build fast lookup indexes
         self._by_act_sec: dict[tuple[str, str], LegalChunk] = {}
         self._judgments: list[LegalChunk] = []
+        # Judgments known to the app but without a corpus passage: (id, name, citation, excerpt)
+        self._other_judgments: list[tuple[str, str, str, str]] = [
+            (f"kg:{j.judgment_id}", j.case_name, j.citation, j.holding)
+            for j in self.kg.judgments.values()
+        ]
+        for p in PRECEDENT_AUTHORITIES:
+            excerpt = f"{p.topic}. {p.warning}"
+            self._other_judgments.append((f"precedent:{p.case_name}", p.case_name, p.citation, excerpt))
+            self._other_judgments.append(
+                (f"precedent:{p.affecting_case}", p.affecting_case, p.affecting_citation, excerpt)
+            )
         for ch in corpus_chunks:
             if ch.doc_type == "judgment":
                 self._judgments.append(ch)
@@ -246,10 +334,8 @@ class CitationVerifier:
             return cit
 
         if cit.kind == "case":
-            needle_tokens = set(tokenize(cit.identifier)) - {"v", "vs", "state", "union", "india", "of", "the"}
             for ch in self._judgments:
-                title_tokens = set(tokenize(ch.title))
-                if needle_tokens and len(needle_tokens & title_tokens) >= min(2, len(needle_tokens)):
+                if case_names_match(cit.identifier, ch.title):
                     return ExtractedCitation(
                         raw=cit.raw,
                         kind=cit.kind,
@@ -259,6 +345,18 @@ class CitationVerifier:
                         matched_chunk_id=ch.chunk_id,
                         matched_ref=ch.canonical_ref,
                         source_excerpt=ch.text[:280],
+                    )
+            for ref_id, name, citation, excerpt in self._other_judgments:
+                if case_names_match(cit.identifier, name):
+                    return ExtractedCitation(
+                        raw=cit.raw,
+                        kind=cit.kind,
+                        act="SC Judgment",
+                        identifier=cit.identifier,
+                        exists_in_corpus=True,
+                        matched_chunk_id=ref_id,
+                        matched_ref=f"{name} ({citation})",
+                        source_excerpt=excerpt,
                     )
             return cit
 
@@ -270,6 +368,7 @@ class CitationVerifier:
         substantive = _SECTION_ACT_RE.sub(" ", claim)
         substantive = _ACT_SECTION_RE.sub(" ", substantive)
         substantive = _ARTICLE_RE.sub(" ", substantive)
+        substantive = _CASE_RE.sub(" ", substantive)
         substantive = _PASSAGE_MARKER_RE.sub(" ", substantive)
         claim_tokens = [
             t for t in tokenize(substantive) if len(t) > 2 and not t.isdigit() and t not in _STOPWORDS
@@ -294,7 +393,7 @@ class CitationVerifier:
         retrieved_passages: list[RetrievedPassage],
     ) -> VerificationReport:
         """Verify every claim in the generated answer against retrieved passages & corpus."""
-        raw_sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(answer.strip()) if s.strip()]
+        raw_sentences = split_sentences(answer)
         if not raw_sentences:
             return VerificationReport(
                 overall_status="blocked",
