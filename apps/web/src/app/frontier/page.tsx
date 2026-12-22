@@ -404,7 +404,7 @@ export default function FrontierAIPage() {
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div className="p-3 rounded-xl bg-amber-500/10"><strong>{fwRes.repealed_count}</strong><div className="text-[10px]">Repealed</div></div>
                   <div className="p-3 rounded-xl bg-rose-500/10"><strong>{fwRes.overruled_count}</strong><div className="text-[10px]">Overruled</div></div>
-                  <div className="p-3 rounded-xl bg-rose-500/20"><strong>{fwRes.fabricated_count}</strong><div className="text-[10px]">Fabricated</div></div>
+                  <div className="p-3 rounded-xl bg-rose-500/20"><strong>{fwRes.fabricated_count}</strong><div className="text-[10px]">Not found</div></div>
                 </div>
                 {fwRes.overruled_judgments.map((o, i) => (
                   <div key={i} className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35">
@@ -415,6 +415,11 @@ export default function FrontierAIPage() {
                 {fwRes.repealed_citations.map((r, i) => (
                   <div key={i} className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
                     <strong>{r.cited}</strong> → Auto-updated to <strong>{r.replacement}</strong>
+                  </div>
+                ))}
+                {fwRes.fabricated_citations.map((c, i) => (
+                  <div key={i} className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30">
+                    <strong>{c.raw}</strong>: not found in NyayaAI&apos;s records. It may be fabricated, or a real authority we do not hold. Check it against an official reporter.
                   </div>
                 ))}
               </div>
